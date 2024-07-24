@@ -159,18 +159,20 @@ fn running_processes() -> Vec<Process> {
             .and_then(|f| f.parse().ok())
         {
             let bin_path = path.join("exe");
-            if let Ok(bin_path) = std::fs::read_link(&bin_path).map(|p|p.clean()) {
+            if let Ok(bin_path) = std::fs::read_link(&bin_path).map(|p| p.clean()) {
                 if bin_path.exists() {
                     exe = Arc::from(bin_path.to_string_lossy());
                 }
             } else {
-                if let Some(bin_path) = std::fs::read_to_string(path.join("cmdline")).ok().and_then(|s|{
-                    match s.split('\0').next() {
+                if let Some(bin_path) = std::fs::read_to_string(path.join("cmdline"))
+                    .ok()
+                    .and_then(|s| match s.split('\0').next() {
                         Some("") => None,
                         Some(s) => Some(s.to_owned()),
                         None => None,
-                    }
-                }).map(|s|Path::new(&s).to_owned().clean()) {
+                    })
+                    .map(|s| Path::new(&s).to_owned().clean())
+                {
                     if bin_path.exists() && bin_path.is_file() && bin_path.is_absolute() {
                         exe = Arc::from(bin_path.to_string_lossy());
                     }
@@ -202,7 +204,7 @@ fn running_apps() -> Vec<App> {
     let readdir = match Path::new(&format!(
         "/sys/fs/cgroup/user.slice/user-{uid}.slice/user@{uid}.service/app.slice"
     ))
-        .read_dir()
+    .read_dir()
     {
         Ok(r) => r,
         Err(e) => {
@@ -220,7 +222,11 @@ fn running_apps() -> Vec<App> {
         if file_name.starts_with(b"app-") {
             let (app_id, pid) = extract_app_id_and_pid(file_name, &path);
             if let Some(mut app) = installed_apps.remove(app_id.unwrap_or_default().as_str()) {
-                println!("Found app from cgroup {:?}: {:?}", std::str::from_utf8(file_name), app);
+                println!(
+                    "Found app from cgroup {:?}: {:?}",
+                    std::str::from_utf8(file_name),
+                    app
+                );
                 app.pid = pid;
                 result.push(app);
             }
@@ -229,7 +235,11 @@ fn running_apps() -> Vec<App> {
         if file_name.starts_with(b"snap.") {
             let (app_id, pid) = extract_snap_app_id_and_pid(file_name, &path);
             if let Some(mut app) = installed_apps.remove(app_id.unwrap_or_default().as_str()) {
-                println!("Found snap app from cgroup {:?}: {:?}", std::str::from_utf8(file_name), app);
+                println!(
+                    "Found snap app from cgroup {:?}: {:?}",
+                    std::str::from_utf8(file_name),
+                    app
+                );
                 app.pid = pid;
                 result.push(app);
             }
@@ -237,8 +247,11 @@ fn running_apps() -> Vec<App> {
     }
 
     for process in running_processes {
-        if let Some(app) = installed_apps.values().find(|app|app.exec.as_ref().map(|e|e.as_ref()) == Some(process.exe.as_ref())) {
-            if result.iter().find(|a|a.pid == Some(process.pid)).is_some() {
+        if let Some(app) = installed_apps
+            .values()
+            .find(|app| app.exec.as_ref().map(|e| e.as_ref()) == Some(process.exe.as_ref()))
+        {
+            if result.iter().find(|a| a.pid == Some(process.pid)).is_some() {
                 continue;
             }
 
@@ -281,6 +294,8 @@ fn sanitize_exec(exec: &str) -> Option<Arc<str>> {
     const LAUNCHERS: &[&str] = &[
         "distrobox",
         "distrobox-enter",
+        "toolbx",
+        "toolbx-enter",
         "toolbox",
         "toolbox-enter",
         "flatpak",
@@ -346,8 +361,7 @@ fn installed_apps() -> HashMap<Arc<str>, App> {
         .to_string();
     xdg_data_dirs.push_str(format!(":{home}/.local/share").as_str());
 
-    for dir in xdg_data_dirs.split(':')
-    {
+    for dir in xdg_data_dirs.split(':') {
         let dir = Path::new(dir);
         let dir = dir.join("applications");
         if dir.exists() {
