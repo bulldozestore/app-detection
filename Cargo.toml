@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
+app-rummage = { path = "app-rummage" }
 egui_extras = { version = "0.28", default-features = false, features = ["file", "image", "svg"] }
 eframe = { version = "0.28", default-features = false, features = ["wayland", "glow", "default_fonts"] }
 lazy_static = { version = "1.4" }

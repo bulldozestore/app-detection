@@ -247,16 +247,17 @@ fn running_apps() -> Vec<App> {
     }
 
     for process in running_processes {
-        if let Some(app) = installed_apps
+        if let Some(app_id) = installed_apps
             .values()
             .find(|app| app.exec.as_ref().map(|e| e.as_ref()) == Some(process.exe.as_ref()))
+            .map(|app| app.id.clone())
         {
+            let mut app = installed_apps.remove(&app_id).unwrap();
             if result.iter().find(|a| a.pid == Some(process.pid)).is_some() {
                 continue;
             }
 
-            println!("Found app from process {:?}: {:?}", process, app);
-            let mut app = app.clone();
+            println!("Found app from process {:?}: {:?}", process, app_id);
             app.pid = Some(process.pid);
             result.push(app);
         }
@@ -342,6 +343,7 @@ fn sanitize_exec(exec: &str) -> Option<Arc<str>> {
 
 #[derive(Clone, Debug)]
 struct App {
+    id: Arc<str>,
     name: Arc<str>,
     exec: Option<Arc<str>>,
     pid: Option<u32>,
@@ -406,14 +408,16 @@ fn installed_apps() -> HashMap<Arc<str>, App> {
                     }
 
                     if let (Some(name), Some(exec)) = (name, exec) {
+                        let app_id = Arc::<str>::from(
+                            path.file_name()
+                                .unwrap()
+                                .to_string_lossy()
+                                .trim_end_matches(".desktop"),
+                        );
                         result.insert(
-                            Arc::from(
-                                path.file_name()
-                                    .unwrap()
-                                    .to_string_lossy()
-                                    .trim_end_matches(".desktop"),
-                            ),
+                            app_id.clone(),
                             App {
+                                id: app_id,
                                 name: Arc::from(name),
                                 pid: None,
                                 exec: sanitize_exec(exec),
