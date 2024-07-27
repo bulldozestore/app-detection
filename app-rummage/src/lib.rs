@@ -14,16 +14,18 @@ struct ApplicationEntry {
     icon: Option<Rc<str>>,
 }
 
+fn all_applications() -> Vec<ApplicationEntry> {
+    private::all_applications(env::xdg_data_dirs(), env::path())
+}
+
 mod private {
     use super::*;
 
-    pub fn available_applications<'a>(
+    pub fn all_applications<'a>(
         xdg_data_dirs: &[String],
         env_path: &[String],
-        result: &'a mut Vec<ApplicationEntry>,
-    ) -> &'a mut Vec<ApplicationEntry> {
-        result.clear();
-
+    ) -> Vec<ApplicationEntry> {
+        let mut result = vec![];
         let mut buffer = String::new();
 
         for dir in xdg_data_dirs {
@@ -39,7 +41,7 @@ mod private {
                     {
                         match extract_application_info(&path, env_path, &mut buffer) {
                             Ok(app) => result.push(app),
-                            Err(err) => eprintln!("Error reading desktop file {:?}: {}", path, err),
+                            _ => {}
                         }
                     }
                 }
@@ -101,12 +103,15 @@ mod private {
         }
 
         if let (Some(name), Some(exec)) = (name, exec) {
-            let id = Rc::from(
+            let id = Rc::<str>::from(
                 path.file_name()
                     .unwrap()
                     .to_string_lossy()
                     .trim_end_matches(".desktop"),
             );
+            if id.as_ref().starts_with("jetbrains") {
+                println!("Skipping jetbrains");
+            }
             return Ok(ApplicationEntry {
                 id,
                 name: Rc::from(name),
@@ -116,13 +121,13 @@ mod private {
         }
 
         Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "Invalid desktop file",
+            io::ErrorKind::InvalidInput,
+            "Desktop file is missing Name or Exec field",
         ))
     }
 
     pub fn sanitize_exec(exec: &str, env_path: &[String]) -> Option<Rc<str>> {
-        const INTERPRETERS: &[&str] = &[
+        const CMDLINE_PROGRAMS: &[&str] = &[
             "sh",
             "ash",
             "bash",
@@ -143,8 +148,114 @@ mod private {
             "nodejs",
             "java",
             "dotnet",
-            // Some of these are not interpreters, but we don't want to match them
+            // coreutils
+            "arch",
+            "cp",
+            "stty",
+            "base32",
+            "date",
+            "base64",
+            "dd",
+            "basename",
+            "df",
+            "basenc",
+            "expr",
+            "cat",
+            "install",
+            "chcon",
+            "join",
+            "chgrp",
+            "ls",
+            "chmod",
+            "more",
+            "chown",
+            "numfmt",
+            "chroot",
+            "od",
+            "cksum",
+            "pr",
+            "comm",
+            "printf",
+            "csplit",
+            "sort",
+            "cut",
+            "split",
+            "dircolors",
+            "tac",
+            "dirname",
+            "tail",
+            "du",
+            "test",
+            "echo",
+            "env",
+            "expand",
+            "factor",
             "false",
+            "fmt",
+            "fold",
+            "groups",
+            "hashsum",
+            "head",
+            "hostid",
+            "hostname",
+            "id",
+            "kill",
+            "link",
+            "ln",
+            "logname",
+            "md5sum",
+            "sha1sum",
+            "sha224sum",
+            "sha256sum",
+            "sha384sum",
+            "sha512sum",
+            "mkdir",
+            "mkfifo",
+            "mknod",
+            "mktemp",
+            "mv",
+            "nice",
+            "nl",
+            "nohup",
+            "nproc",
+            "paste",
+            "pathchk",
+            "pinky",
+            "printenv",
+            "ptx",
+            "pwd",
+            "readlink",
+            "realpath",
+            "relpath",
+            "rm",
+            "rmdir",
+            "runcon",
+            "seq",
+            "shred",
+            "shuf",
+            "sleep",
+            "stat",
+            "stdbuf",
+            "sum",
+            "sync",
+            "tee",
+            "timeout",
+            "touch",
+            "tr",
+            "true",
+            "truncate",
+            "tsort",
+            "tty",
+            "uname",
+            "unexpand",
+            "uniq",
+            "unlink",
+            "uptime",
+            "users",
+            "wc",
+            "who",
+            "whoami",
+            "yes",
         ];
 
         const LAUNCHERS: &[&str] = &[
@@ -163,7 +274,7 @@ mod private {
             .map(|item| item.trim())
             .filter(|item| !item.is_empty() && !item.starts_with('-'))
             .map(|item| {
-                let path = Path::new(item);
+                let path = Path::new(item.trim_start_matches('"').trim_end_matches('"'));
                 return if path.is_absolute() {
                     Some(path.to_owned())
                 } else {
@@ -188,7 +299,7 @@ mod private {
             })
         {
             let file_name = cmd.file_name().unwrap_or_default().to_string_lossy();
-            if INTERPRETERS.contains(&file_name.as_ref()) {
+            if CMDLINE_PROGRAMS.contains(&file_name.as_ref()) {
                 return None;
             }
 
@@ -201,55 +312,14 @@ mod private {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
-
-    use gio::glib::translate::{from_glib_none, ToGlibPtr};
-    use gio::prelude::{AppInfoExt, IconExt};
-
     use crate::env;
 
     use super::*;
 
     #[test]
     fn test_available_applications() {
-        let mut result = Vec::new();
-        private::available_applications(env::xdg_data_dirs(), env::path(), &mut result);
-
-        let gio_app_info = gio::AppInfo::all()
-            .iter()
-            .filter_map(|app| {
-                if !app.should_show() {
-                    return None;
-                }
-
-                let id = app.id();
-                if id.is_none() {
-                    return None;
-                }
-
-                // the `g_app_info_get_executable` function is bugged and returns a NULL pointer
-                // call it directly and check for NULL
-                let executable =
-                    unsafe { gio::ffi::g_app_info_get_executable(app.to_glib_none().0) };
-                if executable.is_null() {
-                    eprintln!("Executable is NULL for {:?}", id);
-                    return None;
-                }
-                let executable: PathBuf = unsafe { from_glib_none(executable) };
-
-                Some(ApplicationEntry {
-                    id: Rc::from(app.id().unwrap().as_str()),
-                    name: Rc::from(app.name().as_str()),
-                    exec: Some(Rc::from(executable.to_string_lossy().to_string())),
-                    icon: app
-                        .icon()
-                        .map(|icon| Rc::from(icon.to_string().unwrap().as_str())),
-                })
-            })
-            .collect::<Vec<_>>();
-        dbg!(gio_app_info);
-
-        // dbg!(&result);
+        let result = private::all_applications(env::xdg_data_dirs(), env::path());
+        dbg!(&result);
 
         assert!(!result.is_empty());
     }
