@@ -24,7 +24,10 @@ fn all_applications() -> HashMap<Rc<str>, ApplicationEntry> {
 fn running_applications(
     available_applications: &HashMap<Rc<str>, ApplicationEntry>,
 ) -> Vec<(&ApplicationEntry, Vec<NonZeroU32>)> {
-    vec![]
+    private::running_xdg_conformant_apps(available_applications)
+        .values_mut()
+        .map(|(app, pids)| (*app, std::mem::take(pids)))
+        .collect()
 }
 
 mod private {
@@ -359,6 +362,8 @@ mod private {
 
         let dir_name = path.file_name()?.to_string_lossy();
         let extension = path.extension()?.to_string_lossy();
+        // Include the '.' in the extension
+        let extension = &dir_name[dir_name.len() - extension.len() - 1..];
 
         if dir_name.starts_with("snap.") {
             let mut app_id = String::new();
@@ -395,9 +400,11 @@ mod private {
 
             Some(Rc::from(app_id))
         } else if dir_name.starts_with("app-") {
+            if dir_name.contains("Terminal") {
+                println!("Found Terminal: {:?}", dir_name);
+            }
             let mut app_id: Option<&str> = None;
             for part in dir_name.split('-').skip(1).filter(|p| !p.is_empty()) {
-                let extension = extension.as_ref();
                 if app_id.is_some() && part.ends_with(extension) {
                     break;
                 }
