@@ -74,7 +74,7 @@ fn extract_app_id_and_pid(dir_name: &[u8], path: &Path) -> (Option<String>, Opti
             .filter(|e| e.file_type().ok().map(|t| t.is_dir()).unwrap_or(false))
         {
             if let Some(p) = extract_pid_from_cgroup_procs(&dir.path()) {
-                if p < pid.unwrap_or(u32::MAX) {
+                if p > pid.unwrap_or(0) {
                     pid = Some(p);
                 }
             }

@@ -1,5 +1,8 @@
 use std::{
-    io::{self, Read},
+    collections::HashMap,
+    io::{self, BufRead, BufReader, Read},
+    num::NonZeroU32,
+    os::unix::ffi::OsStrExt,
     path::Path,
     rc::Rc,
 };
@@ -14,18 +17,24 @@ struct ApplicationEntry {
     icon: Option<Rc<str>>,
 }
 
-fn all_applications() -> Vec<ApplicationEntry> {
+fn all_applications() -> HashMap<Rc<str>, ApplicationEntry> {
     private::all_applications(env::xdg_data_dirs(), env::path())
+}
+
+fn running_applications(
+    available_applications: &HashMap<Rc<str>, ApplicationEntry>,
+) -> Vec<(&ApplicationEntry, Vec<NonZeroU32>)> {
+    vec![]
 }
 
 mod private {
     use super::*;
 
-    pub fn all_applications<'a>(
+    pub fn all_applications(
         xdg_data_dirs: &[String],
         env_path: &[String],
-    ) -> Vec<ApplicationEntry> {
-        let mut result = vec![];
+    ) -> HashMap<Rc<str>, ApplicationEntry> {
+        let mut result = HashMap::new();
         let mut buffer = String::new();
 
         for dir in xdg_data_dirs {
@@ -40,7 +49,9 @@ mod private {
                         .unwrap_or(false)
                     {
                         match extract_application_info(&path, env_path, &mut buffer) {
-                            Ok(app) => result.push(app),
+                            Ok(app) => {
+                                result.insert(app.id.clone(), app);
+                            }
                             _ => {}
                         }
                     }
@@ -109,9 +120,6 @@ mod private {
                     .to_string_lossy()
                     .trim_end_matches(".desktop"),
             );
-            if id.as_ref().starts_with("jetbrains") {
-                println!("Skipping jetbrains");
-            }
             return Ok(ApplicationEntry {
                 id,
                 name: Rc::from(name),
@@ -122,7 +130,7 @@ mod private {
 
         Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "Desktop file is missing Name or Exec field",
+            "Desktop file does not describe a valid user-facing application",
         ))
     }
 
@@ -308,6 +316,141 @@ mod private {
 
         None
     }
+
+    pub fn find_pids_for_cgroup(cgroup_path: &Path) -> Vec<NonZeroU32> {
+        fn find_pids_for_cgroup(cgroup_path: &Path, result: &mut Vec<NonZeroU32>) {
+            let procs = cgroup_path.join("cgroup.procs");
+            if let Ok(file) = std::fs::File::open(procs) {
+                for line in BufReader::new(file).lines() {
+                    if let Ok(pid_str) = line.as_ref().map(|l| l.trim()) {
+                        if let Ok(pid) = pid_str.parse::<u32>() {
+                            if let Some(pid) = NonZeroU32::new(pid) {
+                                result.push(pid);
+                            }
+                        }
+                    }
+                }
+            }
+
+            let cgroup_entries = match cgroup_path.read_dir() {
+                Ok(r) => r,
+                Err(_) => {
+                    return;
+                }
+            };
+
+            for entry in cgroup_entries.filter_map(|e| e.ok()) {
+                if let Ok(kind) = entry.file_type() {
+                    if kind.is_dir() {
+                        find_pids_for_cgroup(&entry.path(), result);
+                    }
+                }
+            }
+        }
+
+        let mut result = vec![];
+        find_pids_for_cgroup(cgroup_path, &mut result);
+        result.sort();
+        result
+    }
+
+    fn app_id(path: &Path) -> Option<Rc<str>> {
+        // https://systemd.io/DESKTOP_ENVIRONMENTS/#xdg-standardization-for-applications
+
+        let dir_name = path.file_name()?.to_string_lossy();
+        let extension = path.extension()?.to_string_lossy();
+
+        if dir_name.starts_with("snap.") {
+            let mut app_id = String::new();
+
+            // snaps cgroups names don't conform to the suggested XDG standard they, instead, look like:
+            // snap.<appname1>.<appname2>-<UUID>.scope
+            //
+            // The app id is the concatenation of appname1 and appname2 separated by an underscore
+            for part in dir_name.split('.').skip(1) {
+                if part == "scope" {
+                    break;
+                }
+
+                if !app_id.is_empty() {
+                    app_id.push('_');
+                }
+
+                // Try to skip over the uuid part by counting the number of '-' characters
+                // from the end of the part
+                let mut uuid_pos = part.len();
+                let mut counter = 0;
+                for (i, c) in part.as_bytes().iter().enumerate().rev() {
+                    if *c == b'-' {
+                        counter += 1;
+                    }
+
+                    if counter == 5 {
+                        uuid_pos = i;
+                        break;
+                    }
+                }
+                app_id.push_str(&part[..uuid_pos]);
+            }
+
+            Some(Rc::from(app_id))
+        } else if dir_name.starts_with("app-") {
+            let mut app_id: Option<&str> = None;
+            for part in dir_name.split('-').skip(1).filter(|p| !p.is_empty()) {
+                let extension = extension.as_ref();
+                if app_id.is_some() && part.ends_with(extension) {
+                    break;
+                }
+
+                app_id = Some(part.trim_end_matches(extension));
+            }
+
+            app_id.map(|s| Rc::from(s.replace("\\x2d", "-")))
+        } else {
+            None
+        }
+    }
+
+    pub(crate) fn running_xdg_conformant_apps(
+        available_applications: &HashMap<Rc<str>, ApplicationEntry>,
+    ) -> Vec<(ApplicationEntry, Vec<NonZeroU32>)> {
+        // We only show running apps for the current user
+        let uid = nix::unistd::getuid();
+        let app_slice_dir = match Path::new(&format!(
+            "/sys/fs/cgroup/user.slice/user-{uid}.slice/user@{uid}.service/app.slice"
+        ))
+        .read_dir()
+        {
+            Ok(r) => r,
+            Err(e) => {
+                eprintln!("Error reading cgroup: {}", e);
+                return vec![];
+            }
+        };
+
+        let mut result = vec![];
+
+        for entry in app_slice_dir.filter_map(|e| e.ok()).filter(|e| {
+            let file_name = e.file_name();
+            let file_name = file_name.as_bytes();
+            file_name.ends_with(b".slice")
+                || file_name.ends_with(b".scope")
+                || file_name.ends_with(b".service")
+        }) {
+            let path = entry.path();
+
+            if let Some(app_id) = app_id(&path) {
+                let pids = find_pids_for_cgroup(&path);
+                if !pids.is_empty() {
+                    if let Some(app) = available_applications.get(&app_id) {
+                        result.push((app.clone(), pids));
+                    }
+                }
+            }
+        }
+
+        result
+    }
 }
 
 #[cfg(test)]
@@ -322,5 +465,18 @@ mod tests {
         dbg!(&result);
 
         assert!(!result.is_empty());
+    }
+
+    #[test]
+    fn test_find_pids_for_cgroup() {
+        let result = private::find_pids_for_cgroup(Path::new("/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/app.slice/app-org.gnome.Terminal.slice"));
+        dbg!(&result);
+    }
+
+    #[test]
+    fn test_running_applications() {
+        let available_apps = all_applications();
+        let result = private::running_xdg_conformant_apps(&available_apps);
+        dbg!(&result);
     }
 }
