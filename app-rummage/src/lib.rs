@@ -361,9 +361,6 @@ mod private {
         // https://systemd.io/DESKTOP_ENVIRONMENTS/#xdg-standardization-for-applications
 
         let dir_name = path.file_name()?.to_string_lossy();
-        let extension = path.extension()?.to_string_lossy();
-        // Include the '.' in the extension
-        let extension = &dir_name[dir_name.len() - extension.len() - 1..];
 
         if dir_name.starts_with("snap.") {
             let mut app_id = String::new();
@@ -400,10 +397,11 @@ mod private {
 
             Some(Rc::from(app_id))
         } else if dir_name.starts_with("app-") {
-            if dir_name.contains("Terminal") {
-                println!("Found Terminal: {:?}", dir_name);
-            }
+            let extension = path.extension()?.to_string_lossy();
+            // Include the '.' in the extension
+            let extension = &dir_name[dir_name.len() - extension.len() - 1..];
             let mut app_id: Option<&str> = None;
+
             for part in dir_name.split('-').skip(1).filter(|p| !p.is_empty()) {
                 if app_id.is_some() && part.ends_with(extension) {
                     break;
