@@ -11,10 +11,10 @@ mod env;
 
 #[derive(Clone, Debug)]
 struct ApplicationEntry {
-    id: Rc<str>,
-    name: Rc<str>,
-    exec: Option<Rc<str>>,
-    icon: Option<Rc<str>>,
+    pub id: Rc<str>,
+    pub name: Rc<str>,
+    pub exec: Option<Rc<str>>,
+    pub icon: Option<Rc<str>>,
 }
 
 fn all_applications() -> HashMap<Rc<str>, ApplicationEntry> {
@@ -413,7 +413,7 @@ mod private {
 
     pub(crate) fn running_xdg_conformant_apps(
         available_applications: &HashMap<Rc<str>, ApplicationEntry>,
-    ) -> Vec<(ApplicationEntry, Vec<NonZeroU32>)> {
+    ) -> HashMap<Rc<str>, (&ApplicationEntry, Vec<NonZeroU32>)> {
         // We only show running apps for the current user
         let uid = nix::unistd::getuid();
         let app_slice_dir = match Path::new(&format!(
@@ -424,11 +424,11 @@ mod private {
             Ok(r) => r,
             Err(e) => {
                 eprintln!("Error reading cgroup: {}", e);
-                return vec![];
+                return HashMap::new();
             }
         };
 
-        let mut result = vec![];
+        let mut result: HashMap<Rc<str>, (&ApplicationEntry, Vec<NonZeroU32>)> = HashMap::new();
 
         for entry in app_slice_dir.filter_map(|e| e.ok()).filter(|e| {
             let file_name = e.file_name();
@@ -440,10 +440,16 @@ mod private {
             let path = entry.path();
 
             if let Some(app_id) = app_id(&path) {
-                let pids = find_pids_for_cgroup(&path);
+                let mut pids = find_pids_for_cgroup(&path);
                 if !pids.is_empty() {
                     if let Some(app) = available_applications.get(&app_id) {
-                        result.push((app.clone(), pids));
+                        if let Some((_, existing_pids)) = result.get_mut(&app.id) {
+                            existing_pids.extend(pids);
+                            existing_pids.sort_unstable();
+                        } else {
+                            pids.sort_unstable();
+                            result.insert(app.id.clone(), (app, pids));
+                        }
                     }
                 }
             }
