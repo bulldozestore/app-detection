@@ -3,28 +3,93 @@ use std::{
     io::{self, BufRead, BufReader, Read},
     num::NonZeroU32,
     os::unix::ffi::OsStrExt,
-    path::Path,
+    path::{Path, PathBuf},
     rc::Rc,
 };
 
 mod env;
 
+/// A running process
+///
+/// Used to identify running applications. ApplicationEntry's exec field is compared against the
+/// process's executable path to determine if the process is an application.
+pub trait Process {
+    /// The process's PID
+    fn pid(&self) -> NonZeroU32;
+    /// The process's executable path
+    ///
+    /// It is expected that the path is canonical
+    fn executable(&self) -> Option<PathBuf>;
+}
+
+/// And data structure representing an application
+///
+/// It contains a subset of the fields from an XDG desktop entry file
 #[derive(Clone, Debug)]
-struct ApplicationEntry {
+pub struct ApplicationEntry {
+    /// The application's id
+    ///
+    /// The filename of the desktop entry file without the `.desktop` extension and is used
+    /// to uniquely identify an application
     pub id: Rc<str>,
+    /// The application's name
+    ///
+    /// The name that is displayed to the user in the application menu, taskbar, etc.
     pub name: Rc<str>,
+    /// The application's executable
+    ///
+    /// The absolute path to the application's executable, obtained from the `Exec` field in
+    /// the desktop entry file
     pub exec: Option<Rc<str>>,
+    /// The application's icon
+    ///
+    /// If available, taken verbatim from the `Icon` field in the desktop entry file
     pub icon: Option<Rc<str>>,
 }
 
-fn all_applications() -> HashMap<Rc<str>, ApplicationEntry> {
-    private::all_applications(env::xdg_data_dirs(), env::path())
+/// Returns a map of all applications available to the current user
+///
+/// Reads all desktop entry files in `$XDG_DATA_DIRS` and `$HOME/.local/share/applications`
+/// and returns a map of the applications found.
+pub fn installed_apps() -> HashMap<Rc<str>, ApplicationEntry> {
+    private::installed_apps(env::xdg_data_dirs(), env::path())
 }
 
-fn running_applications(
-    available_applications: &HashMap<Rc<str>, ApplicationEntry>,
-) -> Vec<(&ApplicationEntry, Vec<NonZeroU32>)> {
-    private::running_xdg_conformant_apps(available_applications)
+/// Returns a list of running applications
+///
+/// Requires a list of available applications and a list of running processes. The list of available
+/// applications can be obtained using `installed_apps`.
+///
+/// Returns a list of running applications along with the PIDs for each running app.
+///
+/// **Example:**
+/// ```
+/// use app_rummage::{installed_apps, running_apps};
+/// # struct MyProcess { pid: std::num::NonZeroU32, exe: Option<std::rc::Rc<str>> }
+/// # impl app_rummage::Process for MyProcess { fn pid(&self) -> std::num::NonZeroU32 { self.pid } fn executable(&self) -> Option<std::path::PathBuf> { self.exe.as_ref().map(|e| std::path::Path::new(e.as_ref()).to_owned()) } }
+/// # fn running_processes() -> Vec<MyProcess> { vec![] }
+///
+/// let available_apps = installed_apps();
+/// let processes = running_processes();
+/// let running_apps = running_apps(&available_apps, &processes);
+/// for (app, pids) in running_apps {
+///    println!("{}: {:?}", app.name, pids);
+/// }
+/// ```
+pub fn running_apps<'a, P: Process + 'a>(
+    available_applications: &'a HashMap<Rc<str>, ApplicationEntry>,
+    processes: impl IntoIterator<Item = &'a P>,
+) -> Vec<(&'a ApplicationEntry, Vec<NonZeroU32>)> {
+    let mut running_apps = private::running_xdg_conformant_apps(available_applications);
+
+    let mut apps_by_proc = private::running_apps_by_process(available_applications, processes);
+    for (app_id, (app, pids)) in apps_by_proc.drain() {
+        if !running_apps.contains_key(&app_id) {
+            running_apps.insert(app_id, (app, pids));
+        }
+    }
+
+    running_apps
         .values_mut()
         .map(|(app, pids)| (*app, std::mem::take(pids)))
         .collect()
@@ -33,7 +98,7 @@ fn running_applications(
 mod private {
     use super::*;
 
-    pub fn all_applications(
+    pub fn installed_apps(
         xdg_data_dirs: &[String],
         env_path: &[String],
     ) -> HashMap<Rc<str>, ApplicationEntry> {
@@ -298,7 +363,7 @@ mod private {
                     None
                 };
             })
-            .filter_map(|path| path)
+            .filter_map(|path| path.and_then(|p| p.canonicalize().ok()))
             .skip_while(|item| {
                 LAUNCHERS.contains(
                     &item
@@ -417,7 +482,7 @@ mod private {
     }
 
     pub(crate) fn running_xdg_conformant_apps(
-        available_applications: &HashMap<Rc<str>, ApplicationEntry>,
+        available_apps: &HashMap<Rc<str>, ApplicationEntry>,
     ) -> HashMap<Rc<str>, (&ApplicationEntry, Vec<NonZeroU32>)> {
         // We only show running apps for the current user
         let uid = nix::unistd::getuid();
@@ -434,6 +499,7 @@ mod private {
         };
 
         let mut result: HashMap<Rc<str>, (&ApplicationEntry, Vec<NonZeroU32>)> = HashMap::new();
+        result.reserve(available_apps.len());
 
         for entry in app_slice_dir.filter_map(|e| e.ok()).filter(|e| {
             let file_name = e.file_name();
@@ -447,7 +513,7 @@ mod private {
             if let Some(app_id) = app_id(&path) {
                 let mut pids = find_pids_for_cgroup(&path);
                 if !pids.is_empty() {
-                    if let Some(app) = available_applications.get(&app_id) {
+                    if let Some(app) = available_apps.get(&app_id) {
                         if let Some((_, existing_pids)) = result.get_mut(&app.id) {
                             existing_pids.extend(pids);
                             existing_pids.sort_unstable();
@@ -456,6 +522,38 @@ mod private {
                             result.insert(app.id.clone(), (app, pids));
                         }
                     }
+                }
+            }
+        }
+
+        result
+    }
+
+    pub(crate) fn running_apps_by_process<'a, P: Process + 'a>(
+        available_apps: &'a HashMap<Rc<str>, ApplicationEntry>,
+        processes: impl IntoIterator<Item = &'a P>,
+    ) -> HashMap<Rc<str>, (&'a ApplicationEntry, Vec<NonZeroU32>)> {
+        let mut result: HashMap<Rc<str>, (&ApplicationEntry, Vec<NonZeroU32>)> = HashMap::new();
+        result.reserve(available_apps.len());
+
+        for process in processes.into_iter() {
+            if let Some(app_id) = available_apps
+                .values()
+                .find(|app| {
+                    app.exec.is_some()
+                        && app.exec.as_ref().map(|e| Path::new(e.as_ref()))
+                            == process.executable().as_ref().map(|p| p.as_path())
+                })
+                .map(|app| &app.id)
+            {
+                if let Some((_, pids)) = result.get_mut(app_id) {
+                    pids.push(process.pid());
+                    pids.sort_unstable();
+                } else {
+                    result.insert(
+                        app_id.clone(),
+                        (available_apps.get(app_id).unwrap(), vec![process.pid()]),
+                    );
                 }
             }
         }
@@ -472,7 +570,7 @@ mod tests {
 
     #[test]
     fn test_available_applications() {
-        let result = private::all_applications(env::xdg_data_dirs(), env::path());
+        let result = private::installed_apps(env::xdg_data_dirs(), env::path());
         dbg!(&result);
 
         assert!(!result.is_empty());
@@ -485,9 +583,89 @@ mod tests {
     }
 
     #[test]
-    fn test_running_applications() {
-        let available_apps = all_applications();
+    fn test_running_applications_xdg() {
+        let available_apps = installed_apps();
         let result = private::running_xdg_conformant_apps(&available_apps);
+        dbg!(&result);
+    }
+
+    #[test]
+    fn test_running_applications_process() {
+        #[derive(Debug)]
+        struct MyProcess {
+            pid: NonZeroU32,
+            exe: Option<Rc<str>>,
+        }
+
+        impl Process for MyProcess {
+            fn pid(&self) -> NonZeroU32 {
+                self.pid
+            }
+
+            fn executable(&self) -> Option<PathBuf> {
+                self.exe.as_ref().map(|e| Path::new(e.as_ref()).to_owned())
+            }
+        }
+
+        fn running_processes() -> Vec<MyProcess> {
+            let mut result = vec![];
+
+            let readdir = match Path::new("/proc").read_dir() {
+                Ok(r) => r,
+                Err(e) => {
+                    eprintln!("Error reading /proc: {}", e);
+                    return vec![];
+                }
+            };
+
+            for entry in readdir.filter_map(|e| e.ok()) {
+                let path = entry.path();
+                let mut exe = Rc::<str>::from("");
+                if let Some(pid) = path
+                    .file_name()
+                    .and_then(|f| f.to_str())
+                    .and_then(|f| f.parse().ok())
+                {
+                    let bin_path = path.join("exe");
+                    if let Ok(bin_path) =
+                        std::fs::read_link(&bin_path).and_then(|p| p.canonicalize())
+                    {
+                        if bin_path.exists() {
+                            exe = Rc::from(bin_path.to_string_lossy());
+                        }
+                    } else {
+                        if let Some(bin_path) = std::fs::read_to_string(path.join("cmdline"))
+                            .ok()
+                            .and_then(|s| match s.split('\0').next() {
+                                Some("") => None,
+                                Some(s) => Some(s.to_owned()),
+                                None => None,
+                            })
+                            .map(|s| Path::new(&s).to_owned())
+                            .and_then(|p| p.canonicalize().ok())
+                        {
+                            if bin_path.exists() && bin_path.is_file() && bin_path.is_absolute() {
+                                exe = Rc::from(bin_path.to_string_lossy());
+                            }
+                        }
+                    }
+
+                    let proc_name = path.join("comm");
+                    if let Ok(_proc_name) = std::fs::read_to_string(&proc_name) {
+                        result.push(MyProcess {
+                            pid,
+                            exe: Some(exe),
+                        });
+                    }
+                }
+            }
+
+            result
+        }
+
+        let available_apps = installed_apps();
+        let processes = running_processes();
+        let result = private::running_apps_by_process(&available_apps, &processes);
         dbg!(&result);
     }
 }
