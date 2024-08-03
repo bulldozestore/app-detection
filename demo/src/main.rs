@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::env;
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -80,13 +81,35 @@ fn running_processes() -> Vec<MyProcess> {
 #[derive(Default)]
 struct AppDemo {
     installed_apps: HashMap<Rc<str>, ApplicationEntry>,
+    icon_theme: String,
+    icon_dirs: Vec<String>,
 }
 
 impl AppDemo {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
         egui_extras::install_image_loaders(&cc.egui_ctx);
+
+        let icon_theme = dconf::read_string("/org/gnome/desktop/interface/icon-theme")
+            .unwrap_or(Some("hicolor".to_string()))
+            .unwrap_or("hicolor".to_string());
+
         Self {
             installed_apps: app_rummage::installed_apps(),
+            icon_theme,
+            icon_dirs: vec![
+                "/usr/share/icons".to_owned(),
+                "/usr/local/share/icons".to_owned(),
+                "/var/lib/flatpak/exports/share/icons".to_owned(),
+                "/var/lib/snapd/desktop".to_owned(),
+                format!(
+                    "{}/.local/share",
+                    env::var("HOME").unwrap_or_else(|_| "/home".into())
+                ),
+                format!(
+                    "{}/.icons",
+                    env::var("HOME").unwrap_or_else(|_| "/home".into())
+                ),
+            ],
         }
     }
 }
@@ -102,51 +125,51 @@ impl eframe::App for AppDemo {
             ui.vertical(|ui| {
                 for (app, pids) in &running_apps {
                     ui.horizontal(|ui| {
-                        if let Some(icon) = &app.icon {
-                            if !Path::new(icon.as_ref()).is_absolute() {
-                                let icon_native = format!(
-                                    "/usr/share/icons/hicolor/scalable/apps/{}.svg",
-                                    icon.as_ref()
-                                );
+                        let icon = app
+                            .icon
+                            .as_ref()
+                            .map(|i| i.as_ref())
+                            .unwrap_or("application-x-executable");
 
-                                if Path::new(&icon_native).exists() {
-                                    ui.image(format!("file://{icon_native}"));
-                                } else {
-                                    let icon_fp = format!(
-                                        "/var/lib/flatpak/exports/share/icons/hicolor/scalable/apps/{}.svg",
-                                        icon.as_ref()
-                                    );
-                                    if Path::new(&icon_fp).exists() {
-                                        ui.image(format!("file://{icon_fp}"));
-                                    } else {
-                                        let icon = icon.as_ref();
-                                        let icon_snap = format!("/snap/{icon}/current/usr/share/icons/hicolor/scalable/apps/{icon}.svg");
-                                        if Path::new(&icon_snap).exists() {
-                                            ui.image(format!("file://{icon_snap}"));
-                                        } else {
-                                            let icon_snap = icon_snap.replace(".svg", ".svgz");
-                                            if Path::new(&icon_snap).exists() {
-                                                ui.image(format!("file://{icon_snap}"));
-                                            } else {
-                                                let icon_snap = icon_snap.replace("/usr/share/", "/share/");
-                                                if Path::new(&icon_snap).exists() {
-                                                    ui.image(format!("file://{icon_snap}"));
-                                                } else {
-                                                    let icon_snap = icon_snap.replace(".svgz", ".svg");
-                                                    if Path::new(&icon_snap).exists() {
-                                                        ui.image(format!("file://{icon_snap}"));
-                                                    } else {
-                                                        ui.image(format!("file://{icon}"));
-                                                    }
-                                                }
-                                            }
+                        let mut icon_path = if Path::new(icon).is_absolute() {
+                            icon.to_owned()
+                        } else {
+                            let mut icon_path = String::new();
+
+                            'search: for dir in &self.icon_dirs {
+                                for dir in [
+                                    format!("{}/{}/scalable/apps", dir, self.icon_theme),
+                                    format!("{}/{}/apps/scalable", dir, self.icon_theme),
+                                    format!("{}/{}/512x512/apps", dir, self.icon_theme),
+                                    format!("{}/{}/apps/512x512", dir, self.icon_theme),
+                                    format!("{}/{}/256x256/apps", dir, self.icon_theme),
+                                    format!("{}/{}/apps/256x256", dir, self.icon_theme),
+                                    format!("{}/{}/128x128/apps", dir, self.icon_theme),
+                                    format!("{}/{}/apps/128x128", dir, self.icon_theme),
+                                    format!("{}/{}/64x64/apps", dir, self.icon_theme),
+                                    format!("{}/{}/apps/64x64", dir, self.icon_theme),
+                                    format!("{}/{}/32x32/apps", dir, self.icon_theme),
+                                    format!("{}/{}/apps/32x32", dir, self.icon_theme),
+                                    format!("{}/hicolor/scalable/apps", dir),
+                                ] {
+                                    for icon in [
+                                        format!("{}/{}.svg", dir, icon),
+                                        format!("{}/{}.svgz", dir, icon),
+                                        format!("{}/{}.png", dir, icon),
+                                    ] {
+                                        if Path::new(&icon).exists() {
+                                            icon_path = icon;
+                                            break 'search;
                                         }
                                     }
                                 }
-                            } else {
-                                ui.image(format!("file://{}", icon.as_ref()));
                             }
-                        }
+
+                            icon_path
+                        };
+                        icon_path.insert_str(0, "file://");
+                        ui.image(icon_path);
+
                         ui.label(app.name.as_ref());
                         ui.label(format!("({:?})", app.exec.as_ref()));
                         ui.label(format!("{:?}", pids.first()));

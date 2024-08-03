@@ -7,7 +7,7 @@ edition = "2021"
 app-rummage = { path = ".." }
 egui_extras = { version = "0.28", default-features = false, features = ["file", "image", "svg"] }
 eframe = { version = "0.28", default-features = false, features = ["wayland", "glow", "default_fonts"] }
-gio = { version = "0.20" }
+dconf = { version = "0.1" }
 
 [profile.release]
 opt-level = 3
