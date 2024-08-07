@@ -103,13 +103,13 @@ pub fn running_apps<'a, P: Process + 'a>(
 ) -> Vec<(&'a ApplicationEntry, Vec<NonZeroU32>)> {
     let mut running_apps = running_xdg_conformant_apps(available_applications);
 
+    let now = std::time::Instant::now();
     let mut apps_by_proc = running_apps_by_process(available_applications, processes);
     for (app_id, (app, pids)) in apps_by_proc.drain() {
         if !running_apps.contains_key(&app_id) {
             running_apps.insert(app_id, (app, pids));
         }
     }
-
     running_apps
         .values_mut()
         .map(|(app, pids)| (*app, std::mem::take(pids)))
@@ -556,54 +556,48 @@ fn running_apps_by_process<'a, P: Process + 'a>(
     let mut result: HashMap<Rc<str>, (&ApplicationEntry, Vec<NonZeroU32>)> = HashMap::new();
     result.reserve(available_apps.len());
 
-    for process in processes.into_iter() {
-        if let Some(app_id) = available_apps
-            .values()
-            .find(|app| {
-                // if process.name() == "guake" && app.id.as_ref() == "guake" {
-                //     dbg!(process.executable_path());
-                // }
+    let apps_by_exec = available_apps
+        .values()
+        .filter_map(|app| {
+            app.exec
+                .as_ref()
+                .map(|exec| (Path::new(exec.as_ref()), app))
+        })
+        .collect::<HashMap<&Path, &ApplicationEntry>>();
 
-                if let Some(app_exec) = &app.exec {
-                    if let Some(process_exec) = process.executable_path() {
-                        if Path::new(app_exec.as_ref()) == process_exec.as_path() {
-                            return true;
+    for process in processes.into_iter() {
+        let proc_exec = if let Some(proc_exe) = process.executable_path().clone() {
+            proc_exe
+        } else {
+            env::path()
+                .iter()
+                .filter_map(|dir| {
+                    let mut path = Path::new(dir).join(process.name());
+                    if !path.exists() {
+                        if let Some(alternate_name) = executable_exceptions().get(process.name()) {
+                            path = Path::new(dir).join(alternate_name);
                         }
                     }
 
-                    return env::path().iter().any(|dir| {
-                        let mut path = Path::new(dir).join(process.name());
-                        if !path.exists() {
-                            if let Some(alternate_name) =
-                                executable_exceptions().get(process.name())
-                            {
-                                path = Path::new(dir).join(alternate_name);
-                            }
+                    if path.exists() {
+                        if let Ok(exec) = path.canonicalize() {
+                            return Some(exec);
                         }
-                        if path.exists() {
-                            if let Ok(exec) = path.canonicalize() {
-                                if Path::new(app_exec.as_ref()) == exec {
-                                    return true;
-                                }
-                            }
-                        }
+                    }
 
-                        false
-                    });
-                }
+                    None
+                })
+                .next()
+                .unwrap_or(PathBuf::new())
+        };
 
-                false
-            })
-            .map(|app| &app.id)
-        {
+        if let Some(app) = apps_by_exec.get(&proc_exec.as_path()) {
+            let app_id = &app.id;
             if let Some((_, pids)) = result.get_mut(app_id) {
                 pids.push(process.pid());
                 pids.sort_unstable();
             } else {
-                result.insert(
-                    app_id.clone(),
-                    (available_apps.get(app_id).unwrap(), vec![process.pid()]),
-                );
+                result.insert(app_id.clone(), (app, vec![process.pid()]));
             }
         }
     }
@@ -667,7 +661,6 @@ mod tests {
             let readdir = match Path::new("/proc").read_dir() {
                 Ok(r) => r,
                 Err(e) => {
-                    eprintln!("Error reading /proc: {}", e);
                     return vec![];
                 }
             };
