@@ -103,7 +103,6 @@ pub fn running_apps<'a, P: Process + 'a>(
 ) -> Vec<(&'a ApplicationEntry, Vec<NonZeroU32>)> {
     let mut running_apps = running_xdg_conformant_apps(available_applications);
 
-    let now = std::time::Instant::now();
     let mut apps_by_proc = running_apps_by_process(available_applications, processes);
     for (app_id, (app, pids)) in apps_by_proc.drain() {
         if !running_apps.contains_key(&app_id) {
