@@ -12,6 +12,7 @@ use app_rummage::{ApplicationEntry, Process};
 struct MyProcess {
     pid: NonZeroU32,
     exe: Option<Rc<str>>,
+    name: Rc<str>,
 }
 
 impl Process for MyProcess {
@@ -19,8 +20,12 @@ impl Process for MyProcess {
         self.pid
     }
 
-    fn executable(&self) -> Option<PathBuf> {
+    fn executable_path(&self) -> Option<PathBuf> {
         self.exe.as_ref().map(|e| Path::new(e.as_ref()).to_owned())
+    }
+
+    fn name(&self) -> &str {
+        self.name.as_ref()
     }
 }
 
@@ -66,10 +71,11 @@ fn running_processes() -> Vec<MyProcess> {
             }
 
             let proc_name = path.join("comm");
-            if let Ok(_proc_name) = std::fs::read_to_string(&proc_name) {
+            if let Ok(name) = std::fs::read_to_string(&proc_name) {
                 result.push(MyProcess {
                     pid,
                     exe: Some(exe),
+                    name: Rc::from(name.trim()),
                 });
             }
         }
@@ -93,8 +99,10 @@ impl AppDemo {
             .unwrap_or(Some("hicolor".to_string()))
             .unwrap_or("hicolor".to_string());
 
+        let installed_apps = app_rummage::installed_apps();
+
         Self {
-            installed_apps: app_rummage::installed_apps(),
+            installed_apps,
             icon_theme,
             icon_dirs: vec![
                 "/usr/share/icons".to_owned(),
