@@ -115,7 +115,7 @@ pub fn running_apps<'a, P: Process + 'a>(
         .collect()
 }
 
-pub fn installed_apps_impl(
+fn installed_apps_impl(
     xdg_data_dirs: &[String],
     env_path: &[String],
 ) -> HashMap<Rc<str>, ApplicationEntry> {
@@ -147,7 +147,7 @@ pub fn installed_apps_impl(
     result
 }
 
-pub fn extract_application_info(
+fn extract_application_info(
     path: &Path,
     env_path: &[String],
     buffer: &mut String,
@@ -219,7 +219,7 @@ pub fn extract_application_info(
     ))
 }
 
-pub fn sanitize_exec(exec: &str, env_path: &[String]) -> Option<Rc<str>> {
+fn sanitize_exec(exec: &str, env_path: &[String]) -> Option<Rc<str>> {
     const CMDLINE_PROGRAMS: &[&str] = &[
         "sh",
         "ash",
@@ -402,7 +402,7 @@ pub fn sanitize_exec(exec: &str, env_path: &[String]) -> Option<Rc<str>> {
     None
 }
 
-pub fn find_pids_for_cgroup(cgroup_path: &Path) -> Vec<NonZeroU32> {
+fn find_pids_for_cgroup(cgroup_path: &Path) -> Vec<NonZeroU32> {
     fn find_pids_for_cgroup(cgroup_path: &Path, result: &mut Vec<NonZeroU32>) {
         let procs = cgroup_path.join("cgroup.procs");
         if let Ok(file) = std::fs::File::open(procs) {
@@ -435,7 +435,7 @@ pub fn find_pids_for_cgroup(cgroup_path: &Path) -> Vec<NonZeroU32> {
 
     let mut result = vec![];
     find_pids_for_cgroup(cgroup_path, &mut result);
-    result.sort();
+    result.sort_unstable();
     result
 }
 
@@ -659,7 +659,7 @@ mod tests {
 
             let readdir = match Path::new("/proc").read_dir() {
                 Ok(r) => r,
-                Err(e) => {
+                Err(_) => {
                     return vec![];
                 }
             };
