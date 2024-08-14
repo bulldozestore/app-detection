@@ -359,6 +359,7 @@ fn sanitize_exec(exec: &str, env_path: &[String]) -> Option<Rc<str>> {
         "toolbox",
         "toolbox-enter",
         "flatpak",
+        "snap",
         "env",
     ];
 
