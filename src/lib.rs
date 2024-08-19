@@ -122,11 +122,28 @@ fn installed_apps_impl(
     let mut result = HashMap::new();
     let mut buffer = String::new();
 
+    eprintln!("{:?}", xdg_data_dirs);
+
     for dir in xdg_data_dirs {
         let dir = Path::new(&dir).join("applications");
         if dir.exists() {
-            for entry in dir.read_dir().unwrap() {
-                let entry = entry.unwrap();
+            let dir = match dir.read_dir() {
+                Ok(dc) => dc,
+                Err(e) => {
+                    log::error!("Failed to read directory '{}': {:?}", dir.display(), e);
+                    continue;
+                }
+            };
+
+            for entry in dir {
+                let entry = match entry {
+                    Ok(e) => e,
+                    Err(e) => {
+                        log::warn!("Failed to read entry directory entry: {:?}", e);
+                        continue;
+                    }
+                };
+
                 let path = entry.path();
                 if path
                     .extension()
