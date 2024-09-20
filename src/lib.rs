@@ -230,14 +230,21 @@ fn extract_application_info(
     }
 
     if let (Some(name), Some(exec)) = (name, exec) {
-        let id = Rc::<str>::from(
-            path.file_name()
-                .unwrap()
-                .to_string_lossy()
-                .trim_end_matches(".desktop"),
-        );
+        let Some(file_name) = path.file_name() else {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                "The file name of the Desktop file could not be determined",
+            ));
+        };
+        let file_name = file_name.to_string_lossy();
+
+        let app_id = file_name
+            .strip_suffix(".desktop")
+            .map(|id| Rc::<str>::from(id))
+            .unwrap_or(Rc::<str>::from(file_name));
+
         return Ok(ApplicationEntry {
-            id,
+            id: app_id,
             name: Rc::from(name),
             exec: sanitize_exec(exec, env_path),
             icon: icon.map(|i| Rc::from(i)),
@@ -548,6 +555,12 @@ fn running_xdg_conformant_apps(
             return HashMap::new();
         }
     };
+
+    for app_id in available_apps.keys() {
+        if app_id.contains("telegram") {
+            eprintln!("{}", app_id.as_ref());
+        }
+    }
 
     let mut result: HashMap<Rc<str>, (&ApplicationEntry, Vec<NonZeroU32>)> = HashMap::new();
     result.reserve(available_apps.len());
