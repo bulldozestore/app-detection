@@ -556,12 +556,6 @@ fn running_xdg_conformant_apps(
         }
     };
 
-    for app_id in available_apps.keys() {
-        if app_id.contains("telegram") {
-            eprintln!("{}", app_id.as_ref());
-        }
-    }
-
     let mut result: HashMap<Rc<str>, (&ApplicationEntry, Vec<NonZeroU32>)> = HashMap::new();
     result.reserve(available_apps.len());
 
