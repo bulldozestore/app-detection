@@ -144,7 +144,7 @@ fn installed_apps_impl(
             let dir = match dir.read_dir() {
                 Ok(dc) => dc,
                 Err(e) => {
-                    log::error!("Failed to read directory '{}': {:?}", dir.display(), e);
+                    log::warn!("Failed to read directory '{}': {:?}", dir.display(), e);
                     continue;
                 }
             };
@@ -547,7 +547,7 @@ fn running_xdg_conformant_apps(
     let app_slice_dir = match Path::new(&app_slice_dir).read_dir() {
         Ok(r) => r,
         Err(e) => {
-            log::error!(
+            log::warn!(
                 "Error reading cgroup information from {}: {}",
                 app_slice_dir,
                 e
