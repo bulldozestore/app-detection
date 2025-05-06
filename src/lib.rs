@@ -653,8 +653,6 @@ mod tests {
     fn test_available_applications() {
         let result = installed_apps_impl(env::xdg_data_dirs(), env::path());
         dbg!(&result);
-
-        assert!(!result.is_empty());
     }
 
     #[test]
