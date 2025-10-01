@@ -15,40 +15,38 @@ pub(crate) fn path() -> &'static [String] {
     .as_slice()
 }
 
-pub(crate) fn home() -> &'static str {
-    static HOME: OnceLock<String> = OnceLock::new();
+pub(crate) fn home_dir() -> &'static str {
+    static HOME_DIR: OnceLock<String> = OnceLock::new();
 
-    HOME.get_or_init(|| std::env::var("HOME").unwrap_or_else(|_| "/home".into()))
-        .as_str()
+    HOME_DIR.get_or_init(|| {
+        std::env::var("HOME").unwrap_or_else(|e| {
+            log::error!("Failed to get HOME: {}. Falling back to `/`", e);
+            "/".into()
+        })
+    })
 }
 
 pub(crate) fn xdg_data_dirs() -> &'static [String] {
     static XDG_DATA_DIRS: OnceLock<Vec<String>> = OnceLock::new();
 
-    XDG_DATA_DIRS
-        .get_or_init(|| {
-            let xdg_data_dirs = std::env::var_os("XDG_DATA_DIRS")
-            .unwrap_or_else(|| {
-                "/var/lib/flatpak/exports/share:/usr/local/share:/usr/share:/var/lib/snapd/desktop"
-                    .into()
-            })
-            .to_string_lossy()
-            .to_string();
-
-            let mut res = xdg_data_dirs
-                .split(':')
-                .filter_map(|c| {
-                    let c = c.trim();
-                    if c.is_empty() {
-                        None
-                    } else {
-                        Some(c.to_string())
-                    }
-                })
-                .collect::<Vec<_>>();
-            res.push(format!("{}/.local/share", home()));
-
-            res
-        })
-        .as_slice()
+    XDG_DATA_DIRS.get_or_init(|| {
+        let xdg_data_home = match std::env::var("XDG_DATA_HOME") {
+            Ok(dir) => dir.to_string(),
+            Err(e) => {
+                log::error!(
+                    "Failed to get XDG_DATA_HOME: {e}. Falling back to `$HOME/.local/share`",
+                );
+                format!("{}/.local/share", home_dir())
+            }
+        };
+        let mut out = vec![xdg_data_home];
+        match std::env::var("XDG_DATA_DIRS") {
+            Ok(dir) => out.append(&mut dir.split(':').map(String::from).collect()),
+            Err(e) => {
+                log::error!("Failed to get XDG_DATA_DIRS: {e}. Falling back to `/usr/share`");
+                out.push("/usr/share".into())
+            }
+        };
+        out
+    })
 }
