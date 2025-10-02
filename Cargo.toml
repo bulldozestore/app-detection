@@ -2,7 +2,7 @@
 name = "app-rummage"
 description = "Find installed and running applications on Linux"
 repository = "https://gitlab.com/mission-center-devs/app-detection.git"
-version = "0.2.8"
+version = "0.2.9"
 edition = "2021"
 license = "MIT"
 readme = "README.md"
