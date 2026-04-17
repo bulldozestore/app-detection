@@ -14,4 +14,5 @@ exclude = [
 
 [dependencies]
 log = { version = "0.4" }
-nix = { version = "0.30", features = ["user"] }
+nix = { version = "0.30", features = ["user", "inotify"] }
+regex = { version = "1" }
