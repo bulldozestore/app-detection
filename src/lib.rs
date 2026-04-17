@@ -206,9 +206,11 @@ fn extract_application_info(
             continue;
         }
 
-        if line.starts_with("NoDisplay=true") {
-            name = None;
-            break;
+        if line.starts_with("NoDisplay=") {
+            if line[10..].trim() == "true" {
+                name = None;
+                break;
+            }
         }
 
         if line.starts_with("Type=") {
