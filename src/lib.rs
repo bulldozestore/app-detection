@@ -122,9 +122,15 @@ pub fn running_apps<'a, P: Process + 'a>(
     for (app_id, (app, pids)) in apps_by_proc.drain() {
         let normalized_id = normalize_app_id(app_id.as_ref());
         if !running_apps.contains_key(normalized_id) {
-            running_apps.insert(app_id, (app, pids));
+            let key: Rc<str> = if normalized_id == app_id.as_ref() {
+                app_id
+            } else {
+                Rc::from(normalized_id)
+            };
+            running_apps.insert(key, (app, pids));
         }
     }
+
     running_apps
         .values_mut()
         .map(|(app, pids)| (*app, std::mem::take(pids)))
