@@ -39,11 +39,8 @@ pub(crate) fn installed_apps_impl(
                     .map(|ext| ext == "desktop")
                     .unwrap_or(false)
                 {
-                    match extract_application_info(&path, env_path, &mut buffer) {
-                        Ok(app) => {
-                            result.entry(app.id.clone()).or_insert(app);
-                        }
-                        _ => {}
+                    if let Ok(Some(app)) = extract_application_info(&path, env_path, &mut buffer) {
+                        result.entry(app.id.clone()).or_insert(app);
                     }
                 }
             }
@@ -57,91 +54,71 @@ fn extract_application_info(
     path: &Path,
     env_path: &[String],
     buffer: &mut String,
-) -> io::Result<ApplicationEntry> {
+) -> io::Result<Option<ApplicationEntry>> {
     buffer.clear();
     std::fs::File::options()
         .read(true)
         .open(path)?
         .read_to_string(buffer)?;
 
-    let desktop_file_content = buffer;
+    let mut name: Option<&str> = None;
+    let mut exec: Option<&str> = None;
+    let mut icon: Option<&str> = None;
+    let mut in_group = false;
 
-    let mut name = None;
-    let mut exec = None;
-    let mut icon = None;
-
-    let mut desktop_entry_group_found = false;
-    for line in desktop_file_content.split('\n') {
-        if line != "[Desktop Entry]" && !desktop_entry_group_found {
+    for line in buffer.split('\n') {
+        if !in_group {
+            if line == "[Desktop Entry]" {
+                in_group = true;
+            }
             continue;
         }
 
-        if line == "[Desktop Entry]" {
-            desktop_entry_group_found = true;
-            continue;
-        }
-
-        if line.starts_with("NoDisplay=") {
-            if line[10..].trim() == "true" {
-                name = None;
-                break;
-            }
-        }
-
-        if line.starts_with("Hidden=") {
-            if line[7..].trim() == "true" {
-                name = None;
-                break;
-            }
-        }
-
-        if line.starts_with("Type=") {
-            if line[5..].trim() != "Application" {
-                name = None;
-                break;
-            }
-        }
-
-        if line.starts_with("Name=") {
-            name = Some(&line[5..]);
-        } else if line.starts_with("Exec=") {
-            exec = Some(&line[5..]);
-        } else if line.starts_with("Icon=") {
-            icon = Some(&line[5..]);
-        } else if line.starts_with("[") {
+        // A new group header ends the [Desktop Entry] section.
+        if line.starts_with('[') {
             break;
         }
+
+        if let Some(rest) = line.strip_prefix("NoDisplay=") {
+            if rest.trim() == "true" {
+                return Ok(None);
+            }
+        } else if let Some(rest) = line.strip_prefix("Hidden=") {
+            if rest.trim() == "true" {
+                return Ok(None);
+            }
+        } else if let Some(rest) = line.strip_prefix("Type=") {
+            if rest.trim() != "Application" {
+                return Ok(None);
+            }
+        } else if let Some(rest) = line.strip_prefix("Name=") {
+            name = Some(rest);
+        } else if let Some(rest) = line.strip_prefix("Exec=") {
+            exec = Some(rest);
+        } else if let Some(rest) = line.strip_prefix("Icon=") {
+            icon = Some(rest);
+        }
     }
 
-    if let (Some(name), Some(exec)) = (name, exec) {
-        let Some(file_name) = path.file_name() else {
-            return Err(io::Error::new(
-                io::ErrorKind::NotFound,
-                "The file name of the Desktop file could not be determined",
-            ));
-        };
-        let file_name = file_name.to_string_lossy();
+    let (Some(name), Some(exec)) = (name, exec) else {
+        return Ok(None);
+    };
 
-        let app_id = file_name
-            .strip_suffix(".desktop")
-            .map(|id| Rc::<str>::from(id))
-            .unwrap_or(Rc::<str>::from(file_name));
+    let file_name = path.file_name().unwrap_or_default().to_string_lossy();
+    let app_id = file_name
+        .strip_suffix(".desktop")
+        .map(Rc::<str>::from)
+        .unwrap_or_else(|| Rc::<str>::from(file_name.as_ref()));
 
-        let (exec_path, exec_args) = parse_exec(exec, env_path);
+    let (exec_path, exec_args) = parse_exec(exec, env_path);
 
-        return Ok(ApplicationEntry {
-            id: app_id,
-            name: Rc::from(name),
-            exec: exec_path,
-            exec_args,
-            icon: icon.map(|i| Rc::from(i)),
-        });
-    }
-
-    Err(io::Error::new(
-        io::ErrorKind::InvalidInput,
-        "Desktop file does not describe a valid user-facing application",
-    ))
+    Ok(Some(ApplicationEntry {
+        id: app_id,
+        name: Rc::from(name),
+        exec: exec_path,
+        exec_args,
+        icon: icon.map(Rc::from),
+    }))
 }
 
 #[cfg(test)]
