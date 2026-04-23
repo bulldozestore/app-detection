@@ -13,7 +13,10 @@ use nix::errno::Errno;
 use nix::sys::inotify::{AddWatchFlags, InitFlags, Inotify, WatchDescriptor};
 use regex::Regex;
 
+use exec::parse_exec;
+
 mod env;
+mod exec;
 
 // Adapted from Resources (src/utils/app.rs)
 fn executable_exceptions() -> &'static HashMap<&'static str, &'static str> {
@@ -405,206 +408,6 @@ fn extract_application_info(
     ))
 }
 
-fn parse_exec(exec: &str, env_path: &[String]) -> (Option<Rc<str>>, Vec<Rc<str>>) {
-    const CMDLINE_PROGRAMS: &[&str] = &[
-        "sh",
-        "ash",
-        "bash",
-        "dash",
-        "fish",
-        "zsh",
-        "powershell",
-        "awk",
-        "ruby",
-        "perl",
-        "lua",
-        "php",
-        "python",
-        "python2",
-        "python2.7",
-        "python3",
-        "node",
-        "nodejs",
-        "java",
-        "dotnet",
-        // coreutils
-        "arch",
-        "cp",
-        "stty",
-        "base32",
-        "date",
-        "base64",
-        "dd",
-        "basename",
-        "df",
-        "basenc",
-        "expr",
-        "cat",
-        "install",
-        "chcon",
-        "join",
-        "chgrp",
-        "ls",
-        "chmod",
-        "more",
-        "chown",
-        "numfmt",
-        "chroot",
-        "od",
-        "cksum",
-        "pr",
-        "comm",
-        "printf",
-        "csplit",
-        "sort",
-        "cut",
-        "split",
-        "dircolors",
-        "tac",
-        "dirname",
-        "tail",
-        "du",
-        "test",
-        "echo",
-        "env",
-        "expand",
-        "factor",
-        "false",
-        "fmt",
-        "fold",
-        "groups",
-        "hashsum",
-        "head",
-        "hostid",
-        "hostname",
-        "id",
-        "kill",
-        "link",
-        "ln",
-        "logname",
-        "md5sum",
-        "sha1sum",
-        "sha224sum",
-        "sha256sum",
-        "sha384sum",
-        "sha512sum",
-        "mkdir",
-        "mkfifo",
-        "mknod",
-        "mktemp",
-        "mv",
-        "nice",
-        "nl",
-        "nohup",
-        "nproc",
-        "paste",
-        "pathchk",
-        "pinky",
-        "printenv",
-        "ptx",
-        "pwd",
-        "readlink",
-        "realpath",
-        "relpath",
-        "rm",
-        "rmdir",
-        "runcon",
-        "seq",
-        "shred",
-        "shuf",
-        "sleep",
-        "stat",
-        "stdbuf",
-        "sum",
-        "sync",
-        "tee",
-        "timeout",
-        "touch",
-        "tr",
-        "true",
-        "truncate",
-        "tsort",
-        "tty",
-        "uname",
-        "unexpand",
-        "uniq",
-        "unlink",
-        "uptime",
-        "users",
-        "wc",
-        "who",
-        "whoami",
-        "yes",
-    ];
-
-    const TRANSPARENT_LAUNCHERS: &[&str] = &[
-        "distrobox",
-        "distrobox-enter",
-        "toolbx",
-        "toolbx-enter",
-        "toolbox",
-        "toolbox-enter",
-        "env",
-    ];
-
-    const OPAQUE_LAUNCHERS: &[&str] = &["flatpak", "snap"];
-
-    let tokens: Vec<&str> = exec
-        .split_ascii_whitespace()
-        .map(|t| t.trim_matches('"'))
-        .filter(|t| !t.is_empty())
-        .collect();
-
-    let mut i = 0;
-    while i < tokens.len() {
-        let token = tokens[i];
-
-        // Options ("-x", "--foo=bar") can precede the binary (e.g. `env -i my-app`);
-        // they don't name the binary, but they DO belong in the returned argv when
-        // the binary is eventually found. We just skip them for the binary search.
-        if token.starts_with('-') {
-            i += 1;
-            continue;
-        }
-
-        let candidate = Path::new(token);
-        let resolved = if candidate.is_absolute() {
-            Some(candidate.to_owned())
-        } else {
-            env_path
-                .iter()
-                .map(|dir| Path::new(dir).join(token))
-                .find(|p| p.exists())
-        };
-
-        let Some(resolved) = resolved.and_then(|p| p.canonicalize().ok()) else {
-            i += 1;
-            continue;
-        };
-
-        let file_name = resolved.file_name().unwrap_or_default().to_string_lossy();
-
-        if OPAQUE_LAUNCHERS.contains(&file_name.as_ref()) {
-            return (None, Vec::new());
-        }
-
-        if TRANSPARENT_LAUNCHERS.contains(&file_name.as_ref()) {
-            i += 1;
-            continue;
-        }
-
-        if CMDLINE_PROGRAMS.contains(&file_name.as_ref()) {
-            return (None, Vec::new());
-        }
-
-        let exec_path = Rc::<str>::from(resolved.to_string_lossy().as_ref());
-        let args: Vec<Rc<str>> = tokens[i..].iter().map(|t| Rc::<str>::from(*t)).collect();
-        return (Some(exec_path), args);
-    }
-
-    (None, Vec::new())
-}
-
 fn find_pids_for_cgroup(cgroup_path: &Path) -> Vec<NonZeroU32> {
     fn find_pids_for_cgroup(cgroup_path: &Path, result: &mut Vec<NonZeroU32>) {
         let procs = cgroup_path.join("cgroup.procs");
@@ -809,15 +612,9 @@ fn running_apps_by_process<'a, P: Process + 'a>(
     for app in available_apps.values() {
         if let Some(exec) = app.exec.as_ref() {
             let exec = Path::new(exec.as_ref());
-            apps_by_exec
-                .entry(exec)
-                .or_default()
-                .push(app);
+            apps_by_exec.entry(exec).or_default().push(app);
 
-            if let Some(name) = exec
-                .file_name()
-                .and_then(|n| n.to_str())
-            {
+            if let Some(name) = exec.file_name().and_then(|n| n.to_str()) {
                 apps_by_exec_basename.entry(name).or_default().push(app);
             }
         }
@@ -1292,67 +1089,20 @@ mod tests {
         dbg!(&result);
     }
 
-    fn make_fake_path(test_name: &str, names: &[&str]) -> (PathBuf, Vec<String>) {
-        let dir = std::env::temp_dir().join(format!(
-            "app_rummage_{}_{}",
-            test_name,
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        for name in names {
-            std::fs::write(dir.join(name), b"").unwrap();
-        }
-        let env_path = vec![dir.to_string_lossy().into_owned()];
-        (dir, env_path)
-    }
-
-    #[test]
-    fn parse_exec_flatpak_run_yields_no_exec() {
-        let (dir, env_path) = make_fake_path("flatpak_run", &["flatpak", "run"]);
-        let (exec, args) = parse_exec("flatpak run org.example.App", &env_path);
-        assert!(exec.is_none(), "flatpak launcher must not surface a binary");
-        assert!(args.is_empty(), "no argv should be returned for flatpak");
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn parse_exec_snap_run_yields_no_exec() {
-        let (dir, env_path) = make_fake_path("snap_run", &["snap", "run"]);
-        let (exec, args) = parse_exec("snap run firefox", &env_path);
-        assert!(exec.is_none(), "snap launcher must not surface a binary");
-        assert!(args.is_empty(), "no argv should be returned for snap");
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn parse_exec_env_skips_to_real_binary() {
-        let (dir, env_path) = make_fake_path("env_skip", &["env", "myapp"]);
-        let (exec, args) = parse_exec("env LANG=C myapp --foo", &env_path);
-        let exec = exec.expect("env should be skipped to reach myapp");
-        assert!(exec.ends_with("myapp"), "got {exec}");
-        let arg_strs: Vec<&str> = args.iter().map(|a| a.as_ref()).collect();
-        assert_eq!(arg_strs, vec!["myapp", "--foo"]);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
     #[test]
     fn cache_invalidates_on_desktop_file_change() {
         // Build a cache rooted at a temp xdg_data_dir, write a desktop file, observe
         // the cache picks it up; then modify it and observe the cache reports dirty
         // through the inotify-event drain.
-        let test_root = std::env::temp_dir().join(format!(
-            "app_rummage_cache_test_{}",
-            std::process::id()
-        ));
+        let test_root =
+            std::env::temp_dir().join(format!("app_rummage_cache_test_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&test_root);
         let apps_dir = test_root.join("applications");
         std::fs::create_dir_all(&apps_dir).unwrap();
 
         let dirs = vec![test_root.to_string_lossy().into_owned()];
 
-        let inotify =
-            Inotify::init(InitFlags::IN_NONBLOCK | InitFlags::IN_CLOEXEC).unwrap();
+        let inotify = Inotify::init(InitFlags::IN_NONBLOCK | InitFlags::IN_CLOEXEC).unwrap();
         let initial = installed_apps_impl(&dirs, &[]);
         let mut cache = AppsCache {
             apps: initial,
