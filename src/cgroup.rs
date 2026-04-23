@@ -11,40 +11,40 @@ use regex::Regex;
 use crate::ApplicationEntry;
 
 pub(crate) fn find_pids_for_cgroup(cgroup_path: &Path) -> Vec<NonZeroU32> {
-    fn find_pids_for_cgroup(cgroup_path: &Path, result: &mut Vec<NonZeroU32>) {
-        let procs = cgroup_path.join("cgroup.procs");
-        if let Ok(file) = std::fs::File::open(procs) {
-            for line in BufReader::new(file).lines() {
-                if let Ok(pid_str) = line.as_ref().map(|l| l.trim()) {
-                    if let Ok(pid) = pid_str.parse::<u32>() {
-                        if let Some(pid) = NonZeroU32::new(pid) {
-                            result.push(pid);
-                        }
+    let mut result = vec![];
+    walk_cgroup_tree(cgroup_path, &mut result);
+    result.sort_unstable();
+    result
+}
+
+fn walk_cgroup_tree(cgroup_path: &Path, result: &mut Vec<NonZeroU32>) {
+    let procs = cgroup_path.join("cgroup.procs");
+    if let Ok(file) = std::fs::File::open(procs) {
+        for line in BufReader::new(file).lines() {
+            if let Ok(pid_str) = line.as_ref().map(|l| l.trim()) {
+                if let Ok(pid) = pid_str.parse::<u32>() {
+                    if let Some(pid) = NonZeroU32::new(pid) {
+                        result.push(pid);
                     }
-                }
-            }
-        }
-
-        let cgroup_entries = match cgroup_path.read_dir() {
-            Ok(r) => r,
-            Err(_) => {
-                return;
-            }
-        };
-
-        for entry in cgroup_entries.filter_map(|e| e.ok()) {
-            if let Ok(kind) = entry.file_type() {
-                if kind.is_dir() {
-                    find_pids_for_cgroup(&entry.path(), result);
                 }
             }
         }
     }
 
-    let mut result = vec![];
-    find_pids_for_cgroup(cgroup_path, &mut result);
-    result.sort_unstable();
-    result
+    let cgroup_entries = match cgroup_path.read_dir() {
+        Ok(r) => r,
+        Err(_) => {
+            return;
+        }
+    };
+
+    for entry in cgroup_entries.filter_map(|e| e.ok()) {
+        if let Ok(kind) = entry.file_type() {
+            if kind.is_dir() {
+                walk_cgroup_tree(&entry.path(), result);
+            }
+        }
+    }
 }
 
 pub(crate) fn app_id(path: &Path) -> Option<Rc<str>> {

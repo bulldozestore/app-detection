@@ -26,22 +26,6 @@ pub(crate) fn running_apps_by_process<'a, P: Process + 'a>(
     available_apps: &'a HashMap<Rc<str>, ApplicationEntry>,
     processes: impl IntoIterator<Item = &'a P>,
 ) -> HashMap<Rc<str>, (&'a ApplicationEntry, Vec<NonZeroU32>)> {
-    fn attribute<'a>(
-        result: &mut HashMap<Rc<str>, (&'a ApplicationEntry, Vec<NonZeroU32>)>,
-        app: &'a ApplicationEntry,
-        pid: NonZeroU32,
-    ) {
-        match result.get_mut(&app.id) {
-            Some((_, pids)) => {
-                pids.push(pid);
-                pids.sort_unstable();
-            }
-            None => {
-                result.insert(app.id.clone(), (app, vec![pid]));
-            }
-        }
-    }
-
     let mut apps_by_exec: HashMap<&Path, Vec<&ApplicationEntry>> = HashMap::new();
     let mut apps_by_exec_basename: HashMap<&str, Vec<&ApplicationEntry>> = HashMap::new();
 
@@ -133,11 +117,6 @@ fn argv_disambiguate<'a>(
     candidates: &[&'a ApplicationEntry],
     cmdline: &[String],
 ) -> Option<&'a ApplicationEntry> {
-    fn is_field_code(token: &str) -> bool {
-        let bytes = token.as_bytes();
-        bytes.len() == 2 && bytes[0] == b'%'
-    }
-
     let mut best: Option<(&ApplicationEntry, usize)> = None;
     let mut tied = false;
 
@@ -176,6 +155,27 @@ fn argv_disambiguate<'a>(
     } else {
         best.map(|(app, _)| app)
     }
+}
+
+fn attribute<'a>(
+    result: &mut HashMap<Rc<str>, (&'a ApplicationEntry, Vec<NonZeroU32>)>,
+    app: &'a ApplicationEntry,
+    pid: NonZeroU32,
+) {
+    match result.get_mut(&app.id) {
+        Some((_, pids)) => {
+            pids.push(pid);
+            pids.sort_unstable();
+        }
+        None => {
+            result.insert(app.id.clone(), (app, vec![pid]));
+        }
+    }
+}
+
+fn is_field_code(token: &str) -> bool {
+    let bytes = token.as_bytes();
+    bytes.len() == 2 && bytes[0] == b'%'
 }
 
 #[cfg(test)]

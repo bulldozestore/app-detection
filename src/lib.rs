@@ -25,6 +25,14 @@ fn app_id_replacement() -> &'static HashMap<&'static str, &'static str> {
         .get_or_init(|| HashMap::from([("gnome-system-monitor-kde", "org.gnome.SystemMonitor")]))
 }
 
+fn normalize_app_id(id: &str) -> &str {
+    if let Some(real_id) = app_id_replacement().get(id) {
+        *real_id
+    } else {
+        id
+    }
+}
+
 /// A running process
 ///
 /// Used to identify running applications. ApplicationEntry's exec field is compared against the
@@ -153,14 +161,6 @@ pub fn running_apps<'a, P: Process + 'a>(
     available_applications: &'a HashMap<Rc<str>, ApplicationEntry>,
     processes: impl IntoIterator<Item = &'a P>,
 ) -> Vec<(&'a ApplicationEntry, Vec<NonZeroU32>)> {
-    fn normalize_app_id(id: &str) -> &str {
-        if let Some(real_id) = app_id_replacement().get(id) {
-            *real_id
-        } else {
-            id
-        }
-    }
-
     let mut running_apps = running_xdg_conformant_apps(available_applications);
 
     let mut apps_by_proc = running_apps_by_process(available_applications, processes);
