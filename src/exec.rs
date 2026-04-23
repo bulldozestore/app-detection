@@ -1,29 +1,25 @@
+use std::collections::HashSet;
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::OnceLock;
 
-fn cmdline_programs() -> &'static [&'static str] {
-    static CMDLINE_PROGRAMS: OnceLock<Vec<&'static str>> = OnceLock::new();
-    CMDLINE_PROGRAMS
-        .get_or_init(|| parse_table(include_str!("exec_tables/cmdline_programs.txt")))
-        .as_slice()
+fn cmdline_programs() -> &'static HashSet<&'static str> {
+    static CMDLINE_PROGRAMS: OnceLock<HashSet<&'static str>> = OnceLock::new();
+    CMDLINE_PROGRAMS.get_or_init(|| parse_table(include_str!("exec_tables/cmdline_programs.txt")))
 }
 
-fn transparent_launchers() -> &'static [&'static str] {
-    static TRANSPARENT_LAUNCHERS: OnceLock<Vec<&'static str>> = OnceLock::new();
+fn transparent_launchers() -> &'static HashSet<&'static str> {
+    static TRANSPARENT_LAUNCHERS: OnceLock<HashSet<&'static str>> = OnceLock::new();
     TRANSPARENT_LAUNCHERS
         .get_or_init(|| parse_table(include_str!("exec_tables/transparent_launchers.txt")))
-        .as_slice()
 }
 
-fn opaque_launchers() -> &'static [&'static str] {
-    static OPAQUE_LAUNCHERS: OnceLock<Vec<&'static str>> = OnceLock::new();
-    OPAQUE_LAUNCHERS
-        .get_or_init(|| parse_table(include_str!("exec_tables/opaque_launchers.txt")))
-        .as_slice()
+fn opaque_launchers() -> &'static HashSet<&'static str> {
+    static OPAQUE_LAUNCHERS: OnceLock<HashSet<&'static str>> = OnceLock::new();
+    OPAQUE_LAUNCHERS.get_or_init(|| parse_table(include_str!("exec_tables/opaque_launchers.txt")))
 }
 
-fn parse_table(contents: &'static str) -> Vec<&'static str> {
+fn parse_table(contents: &'static str) -> HashSet<&'static str> {
     contents
         .lines()
         .map(|l| l.trim())
@@ -67,16 +63,16 @@ pub(crate) fn parse_exec(exec: &str, env_path: &[String]) -> (Option<Rc<str>>, V
 
         let file_name = resolved.file_name().unwrap_or_default().to_string_lossy();
 
-        if opaque_launchers().contains(&file_name.as_ref()) {
+        if opaque_launchers().contains(file_name.as_ref()) {
             return (None, Vec::new());
         }
 
-        if transparent_launchers().contains(&file_name.as_ref()) {
+        if transparent_launchers().contains(file_name.as_ref()) {
             i += 1;
             continue;
         }
 
-        if cmdline_programs().contains(&file_name.as_ref()) {
+        if cmdline_programs().contains(file_name.as_ref()) {
             return (None, Vec::new());
         }
 
