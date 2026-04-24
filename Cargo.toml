@@ -2,7 +2,7 @@
 name = "app-rummage"
 description = "Find installed and running applications on Linux"
 repository = "https://gitlab.com/mission-center-devs/app-detection.git"
-version = "0.2.9"
+version = "1.2.0"
 edition = "2021"
 license = "MIT"
 readme = "README.md"
@@ -13,6 +13,9 @@ exclude = [
 ]
 
 [dependencies]
-log = { version = "0.4" }
-nix = { version = "0.30", features = ["user", "inotify"] }
-regex = { version = "1" }
+log = "0.4"
+regex = "1"
+
+[dependencies.nix]
+version = "0.31"
+features = ["user", "inotify"]
