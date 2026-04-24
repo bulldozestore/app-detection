@@ -16,7 +16,7 @@ pub(crate) struct AppsCache {
 }
 
 thread_local! {
-    pub(crate) static APPS_CACHE: RefCell<Option<AppsCache>> = RefCell::new(None);
+    pub(crate) static APPS_CACHE: RefCell<Option<AppsCache>> = const { RefCell::new(None) };
 }
 
 /// Drains all pending inotify events. Returns `true` if any of them indicate that

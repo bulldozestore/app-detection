@@ -27,7 +27,7 @@ fn app_id_replacement() -> &'static HashMap<&'static str, &'static str> {
 
 fn normalize_app_id(id: &str) -> &str {
     if let Some(real_id) = app_id_replacement().get(id) {
-        *real_id
+        real_id
     } else {
         id
     }
