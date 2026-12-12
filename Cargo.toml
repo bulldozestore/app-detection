@@ -3,7 +3,7 @@ name = "app-rummage"
 description = "Find installed and running applications on Linux"
 repository = "https://gitlab.com/mission-center-devs/app-detection.git"
 version = "1.2.0"
-edition = "2021"
+edition = "2024"
 license = "MIT"
 readme = "README.md"
 
@@ -17,5 +17,5 @@ log = "0.4"
 regex = "1"
 
 [dependencies.nix]
-version = "0.31"
+version = "0.32"
 features = ["user", "inotify"]
