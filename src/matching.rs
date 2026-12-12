@@ -4,7 +4,7 @@ use std::path::Path;
 use std::rc::Rc;
 use std::sync::OnceLock;
 
-use crate::{env, ApplicationEntry, Process};
+use crate::{ApplicationEntry, Process, env};
 
 // Adapted from Resources (src/utils/app.rs)
 fn executable_exceptions() -> &'static HashMap<&'static str, &'static str> {
@@ -51,10 +51,10 @@ pub(crate) fn running_apps_by_process<'a, P: Process + 'a>(
                 .iter()
                 .find_map(|dir| {
                     let mut path = Path::new(dir).join(process.name());
-                    if !path.exists() {
-                        if let Some(alternate) = executable_exceptions().get(process.name()) {
-                            path = Path::new(dir).join(alternate);
-                        }
+                    if !path.exists()
+                        && let Some(alternate) = executable_exceptions().get(process.name())
+                    {
+                        path = Path::new(dir).join(alternate);
                     }
                     if path.exists() {
                         path.canonicalize().ok()
@@ -150,11 +150,7 @@ fn argv_disambiguate<'a>(
         }
     }
 
-    if tied {
-        None
-    } else {
-        best.map(|(app, _)| app)
-    }
+    if tied { None } else { best.map(|(app, _)| app) }
 }
 
 fn attribute<'a>(

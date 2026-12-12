@@ -3,8 +3,8 @@ use std::io::{self, Read};
 use std::path::Path;
 use std::rc::Rc;
 
-use crate::exec::parse_exec;
 use crate::ApplicationEntry;
+use crate::exec::parse_exec;
 
 pub(crate) fn installed_apps_impl(
     xdg_data_dirs: &[String],
@@ -38,10 +38,9 @@ pub(crate) fn installed_apps_impl(
                     .extension()
                     .map(|ext| ext == "desktop")
                     .unwrap_or(false)
+                    && let Ok(Some(app)) = extract_application_info(&path, env_path, &mut buffer)
                 {
-                    if let Ok(Some(app)) = extract_application_info(&path, env_path, &mut buffer) {
-                        result.entry(app.id.clone()).or_insert(app);
-                    }
+                    result.entry(app.id.clone()).or_insert(app);
                 }
             }
         }

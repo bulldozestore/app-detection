@@ -21,12 +21,11 @@ fn walk_cgroup_tree(cgroup_path: &Path, result: &mut Vec<NonZeroU32>) {
     let procs = cgroup_path.join("cgroup.procs");
     if let Ok(file) = std::fs::File::open(procs) {
         for line in BufReader::new(file).lines() {
-            if let Ok(pid_str) = line.as_ref().map(|l| l.trim()) {
-                if let Ok(pid) = pid_str.parse::<u32>() {
-                    if let Some(pid) = NonZeroU32::new(pid) {
-                        result.push(pid);
-                    }
-                }
+            if let Ok(pid_str) = line.as_ref().map(|l| l.trim())
+                && let Ok(pid) = pid_str.parse::<u32>()
+                && let Some(pid) = NonZeroU32::new(pid)
+            {
+                result.push(pid);
             }
         }
     }
@@ -39,10 +38,10 @@ fn walk_cgroup_tree(cgroup_path: &Path, result: &mut Vec<NonZeroU32>) {
     };
 
     for entry in cgroup_entries.filter_map(|e| e.ok()) {
-        if let Ok(kind) = entry.file_type() {
-            if kind.is_dir() {
-                walk_cgroup_tree(&entry.path(), result);
-            }
+        if let Ok(kind) = entry.file_type()
+            && kind.is_dir()
+        {
+            walk_cgroup_tree(&entry.path(), result);
         }
     }
 }
@@ -122,15 +121,16 @@ fn unescape_cgroup_name(s: &str) -> String {
     let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
     let mut i = 0;
     while i < bytes.len() {
-        if bytes[i] == b'\\' && bytes.get(i + 1) == Some(&b'x') {
-            if let (Some(h), Some(l)) = (
+        if bytes[i] == b'\\'
+            && bytes.get(i + 1) == Some(&b'x')
+            && let (Some(h), Some(l)) = (
                 bytes.get(i + 2).copied().and_then(hex_digit),
                 bytes.get(i + 3).copied().and_then(hex_digit),
-            ) {
-                out.push((h << 4) | l);
-                i += 4;
-                continue;
-            }
+            )
+        {
+            out.push((h << 4) | l);
+            i += 4;
+            continue;
         }
         out.push(bytes[i]);
         i += 1;
@@ -171,15 +171,15 @@ pub(crate) fn running_xdg_conformant_apps(
 
         if let Some(app_id) = app_id(&path) {
             let mut pids = find_pids_for_cgroup(&path);
-            if !pids.is_empty() {
-                if let Some(app) = available_apps.get(&app_id) {
-                    if let Some((_, existing_pids)) = result.get_mut(&app.id) {
-                        existing_pids.extend(pids);
-                        existing_pids.sort_unstable();
-                    } else {
-                        pids.sort_unstable();
-                        result.insert(app.id.clone(), (app, pids));
-                    }
+            if !pids.is_empty()
+                && let Some(app) = available_apps.get(&app_id)
+            {
+                if let Some((_, existing_pids)) = result.get_mut(&app.id) {
+                    existing_pids.extend(pids);
+                    existing_pids.sort_unstable();
+                } else {
+                    pids.sort_unstable();
+                    result.insert(app.id.clone(), (app, pids));
                 }
             }
         }
@@ -358,7 +358,9 @@ mod tests {
 
     #[test]
     fn test_find_pids_for_cgroup() {
-        let result = find_pids_for_cgroup(Path::new("/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/app.slice/app-org.gnome.Terminal.slice"));
+        let result = find_pids_for_cgroup(Path::new(
+            "/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/app.slice/app-org.gnome.Terminal.slice",
+        ));
         dbg!(&result);
     }
 

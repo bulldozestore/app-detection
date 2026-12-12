@@ -42,10 +42,10 @@ pub(crate) fn drain_inotify_events(cache: &mut AppsCache) -> bool {
                     }
                     // We only care about events naming a `.desktop` entry. Other dotfiles
                     // and editor swap files (e.g. `.foo.desktop.swp`) shouldn't churn the cache.
-                    if let Some(name) = ev.name.as_ref() {
-                        if name.as_bytes().ends_with(b".desktop") {
-                            dirty = true;
-                        }
+                    if let Some(name) = ev.name.as_ref()
+                        && name.as_bytes().ends_with(b".desktop")
+                    {
+                        dirty = true;
                     }
                 }
             }

@@ -6,7 +6,7 @@ use std::sync::OnceLock;
 
 use nix::sys::inotify::{InitFlags, Inotify};
 
-use cache::{drain_inotify_events, ensure_watches, AppsCache, APPS_CACHE};
+use cache::{APPS_CACHE, AppsCache, drain_inotify_events, ensure_watches};
 use cgroup::running_xdg_conformant_apps;
 use desktop::installed_apps_impl;
 use matching::running_apps_by_process;
