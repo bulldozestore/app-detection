@@ -18,6 +18,7 @@ fn executable_exceptions() -> &'static HashMap<&'static str, &'static str> {
             ("resources-processes", "resources"),
             ("gnome-terminal-server", "gnome-terminal"),
             ("chrome", "google-chrome-stable"),
+            ("brave", "brave-browser-stable"),
         ])
     })
 }
@@ -45,7 +46,12 @@ pub(crate) fn running_apps_by_process<'a, P: Process + 'a>(
 
     for process in processes.into_iter() {
         let proc_exec = if let Some(exe) = process.executable_path() {
-            exe
+            let s = exe.to_string_lossy();
+            if let Some(stripped) = s.strip_suffix(" (deleted)") {
+                std::path::PathBuf::from(stripped)
+            } else {
+                exe
+            }
         } else {
             env::path()
                 .iter()
@@ -96,7 +102,7 @@ pub(crate) fn running_apps_by_process<'a, P: Process + 'a>(
         let matched = if bucket.len() == 1 {
             Some(bucket[0])
         } else {
-            argv_disambiguate(bucket, process.cmdline())
+            argv_disambiguate(bucket, process.cmdline()).or(Some(bucket[0]))
         };
         if let Some(app) = matched {
             attribute(&mut result, app, process.pid());
