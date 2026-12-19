@@ -27,16 +27,73 @@ fn parse_table(contents: &'static str) -> HashSet<&'static str> {
         .collect()
 }
 
+/// Tokenizes a Desktop Entry `Exec=` string respecting double quotes and backslash escapes
+/// without invoking a shell.
+pub(crate) fn split_desktop_exec(exec: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
+    let mut current = String::new();
+    let mut in_token = false;
+    let mut in_quotes = false;
+    let mut chars = exec.chars().peekable();
+
+    while let Some(c) = chars.next() {
+        if in_quotes {
+            match c {
+                '"' => {
+                    in_quotes = false;
+                }
+                '\\' => {
+                    if let Some(&next) = chars.peek() {
+                        if matches!(next, '"' | '`' | '$' | '\\') {
+                            current.push(chars.next().unwrap());
+                        } else {
+                            current.push('\\');
+                        }
+                    } else {
+                        current.push('\\');
+                    }
+                }
+                _ => current.push(c),
+            }
+        } else {
+            match c {
+                c if c.is_ascii_whitespace() => {
+                    if in_token {
+                        tokens.push(std::mem::take(&mut current));
+                        in_token = false;
+                    }
+                }
+                '"' => {
+                    in_quotes = true;
+                    in_token = true;
+                }
+                '\\' => {
+                    in_token = true;
+                    if let Some(next) = chars.next() {
+                        current.push(next);
+                    }
+                }
+                _ => {
+                    in_token = true;
+                    current.push(c);
+                }
+            }
+        }
+    }
+
+    if in_token {
+        tokens.push(current);
+    }
+
+    tokens
+}
+
 pub(crate) fn parse_exec(exec: &str, env_path: &[String]) -> (Option<Rc<str>>, Vec<Rc<str>>) {
-    let tokens: Vec<&str> = exec
-        .split_ascii_whitespace()
-        .map(|t| t.trim_matches('"'))
-        .filter(|t| !t.is_empty())
-        .collect();
+    let tokens = split_desktop_exec(exec);
 
     let mut i = 0;
     while i < tokens.len() {
-        let token = tokens[i];
+        let token = tokens[i].as_str();
 
         // Options ("-x", "--foo=bar") can precede the binary (e.g. `env -i my-app`);
         // they don't name the binary, but they DO belong in the returned argv when
@@ -77,7 +134,10 @@ pub(crate) fn parse_exec(exec: &str, env_path: &[String]) -> (Option<Rc<str>>, V
         }
 
         let exec_path = Rc::<str>::from(resolved.to_string_lossy().as_ref());
-        let args: Vec<Rc<str>> = tokens[i..].iter().map(|t| Rc::<str>::from(*t)).collect();
+        let args: Vec<Rc<str>> = tokens[i..]
+            .iter()
+            .map(|t| Rc::<str>::from(t.as_str()))
+            .collect();
         return (Some(exec_path), args);
     }
 
@@ -128,5 +188,35 @@ mod tests {
         let arg_strs: Vec<&str> = args.iter().map(|a| a.as_ref()).collect();
         assert_eq!(arg_strs, vec!["myapp", "--foo"]);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod hardening_tests {
+    use super::*;
+
+    #[test]
+    fn split_desktop_exec_preserves_quoted_profile_with_space() {
+        let tokens = split_desktop_exec(
+            r#"/usr/bin/brave-browser --profile-directory="Profile 1" --app-id=abcd1234 %U"#,
+        );
+        assert_eq!(
+            tokens,
+            vec![
+                "/usr/bin/brave-browser",
+                "--profile-directory=Profile 1",
+                "--app-id=abcd1234",
+                "%U"
+            ]
+        );
+    }
+
+    #[test]
+    fn split_desktop_exec_handles_escaped_spaces_and_quotes() {
+        let tokens = split_desktop_exec(r#""/opt/My App/bin" --title="Hello \"World\"" arg\ 1"#);
+        assert_eq!(
+            tokens,
+            vec!["/opt/My App/bin", r#"--title=Hello "World""#, "arg 1"]
+        );
     }
 }
