@@ -102,7 +102,8 @@ pub(crate) fn running_apps_by_process<'a, P: Process + 'a>(
         let matched = if bucket.len() == 1 {
             Some(bucket[0])
         } else {
-            argv_disambiguate(bucket, process.cmdline()).or(Some(bucket[0]))
+            argv_disambiguate(bucket, process.cmdline())
+                .or_else(|| fallback_exception_candidate(bucket))
         };
         if let Some(app) = matched {
             attribute(&mut result, app, process.pid());
@@ -157,6 +158,27 @@ fn argv_disambiguate<'a>(
     }
 
     if tied { None } else { best.map(|(app, _)| app) }
+}
+
+/// Deterministic fallback for `executable_exceptions` buckets when `argv_disambiguate`
+/// cannot decide: prefer entries without extra Exec arguments (e.g. main browser over PWAs),
+/// then tie-break deterministically by application ID.
+fn fallback_exception_candidate<'a>(
+    candidates: &[&'a ApplicationEntry],
+) -> Option<&'a ApplicationEntry> {
+    candidates.iter().copied().min_by(|a, b| {
+        let a_has_extra = a
+            .exec_args
+            .iter()
+            .skip(1)
+            .any(|t| !is_field_code(t.as_ref()));
+        let b_has_extra = b
+            .exec_args
+            .iter()
+            .skip(1)
+            .any(|t| !is_field_code(t.as_ref()));
+        (a_has_extra, a.id.as_ref()).cmp(&(b_has_extra, b.id.as_ref()))
+    })
 }
 
 fn attribute<'a>(
