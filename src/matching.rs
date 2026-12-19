@@ -19,6 +19,7 @@ fn executable_exceptions() -> &'static HashMap<&'static str, &'static str> {
             ("gnome-terminal-server", "gnome-terminal"),
             ("chrome", "google-chrome-stable"),
             ("brave", "brave-browser-stable"),
+            ("brave-browser", "brave-browser"),
         ])
     })
 }
@@ -76,7 +77,7 @@ pub(crate) fn running_apps_by_process<'a, P: Process + 'a>(
         }
 
         if let Some(bucket) = apps_by_exec.get(proc_exec.as_path()) {
-            let matched = if bucket.len() == 1 {
+            let matched = if bucket.len() == 1 && !has_extra_exec_args(bucket[0]) {
                 Some(bucket[0])
             } else {
                 argv_disambiguate(bucket, process.cmdline())
@@ -99,7 +100,7 @@ pub(crate) fn running_apps_by_process<'a, P: Process + 'a>(
         let Some(bucket) = apps_by_exec_basename.get(*replacement) else {
             continue;
         };
-        let matched = if bucket.len() == 1 {
+        let matched = if bucket.len() == 1 && !has_extra_exec_args(bucket[0]) {
             Some(bucket[0])
         } else {
             argv_disambiguate(bucket, process.cmdline())
@@ -160,25 +161,24 @@ fn argv_disambiguate<'a>(
     if tied { None } else { best.map(|(app, _)| app) }
 }
 
+fn has_extra_exec_args(app: &ApplicationEntry) -> bool {
+    app.exec_args
+        .iter()
+        .skip(1)
+        .any(|t| !is_field_code(t.as_ref()))
+}
+
 /// Deterministic fallback for `executable_exceptions` buckets when `argv_disambiguate`
-/// cannot decide: prefer entries without extra Exec arguments (e.g. main browser over PWAs),
-/// then tie-break deterministically by application ID.
+/// cannot decide: only falls back to an entry without extra Exec arguments (e.g. main browser
+/// over PWAs), tie-breaking deterministically by application ID. Never falls back to a PWA.
 fn fallback_exception_candidate<'a>(
     candidates: &[&'a ApplicationEntry],
 ) -> Option<&'a ApplicationEntry> {
-    candidates.iter().copied().min_by(|a, b| {
-        let a_has_extra = a
-            .exec_args
-            .iter()
-            .skip(1)
-            .any(|t| !is_field_code(t.as_ref()));
-        let b_has_extra = b
-            .exec_args
-            .iter()
-            .skip(1)
-            .any(|t| !is_field_code(t.as_ref()));
-        (a_has_extra, a.id.as_ref()).cmp(&(b_has_extra, b.id.as_ref()))
-    })
+    candidates
+        .iter()
+        .copied()
+        .filter(|app| !has_extra_exec_args(app))
+        .min_by(|a, b| a.id.as_ref().cmp(b.id.as_ref()))
 }
 
 fn attribute<'a>(
@@ -337,5 +337,127 @@ mod tests {
             .get("org.gnome.Terminal")
             .expect("gnome-terminal-server must be attributed via executable_exceptions");
         assert_eq!(pids, &vec![NonZeroU32::new(4242).unwrap()]);
+    }
+}
+
+#[cfg(test)]
+mod hardening_matching_tests {
+    use super::*;
+    use crate::desktop::installed_apps_impl;
+    use std::path::PathBuf;
+
+    struct DummyProc {
+        pid: NonZeroU32,
+        name: String,
+        exe: Option<PathBuf>,
+        cmdline: Vec<String>,
+    }
+
+    impl Process for DummyProc {
+        fn pid(&self) -> NonZeroU32 {
+            self.pid
+        }
+        fn name(&self) -> &str {
+            &self.name
+        }
+        fn executable_path(&self) -> Option<PathBuf> {
+            self.exe.clone()
+        }
+        fn cmdline(&self) -> &[String] {
+            &self.cmdline
+        }
+    }
+
+    #[test]
+    fn brave_profile_with_space_and_pwa_distinguished_and_hidden_override() {
+        let tmp = std::env::temp_dir().join(format!("app_rummage_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let user_apps = tmp.join("user/applications");
+        let sys_apps = tmp.join("sys/applications");
+        let sub_apps = sys_apps.join("web");
+        let bin_dir = tmp.join("bin");
+        std::fs::create_dir_all(&user_apps).unwrap();
+        std::fs::create_dir_all(&sub_apps).unwrap();
+        std::fs::create_dir_all(&bin_dir).unwrap();
+
+        let brave_bin = bin_dir.join("brave-browser");
+        std::fs::write(&brave_bin, "#!/bin/sh\n").unwrap();
+
+        std::fs::write(
+            sys_apps.join("brave-browser.desktop"),
+            format!(
+                "[Desktop Entry]\nType=Application\nName=Brave\nExec={} %U\n",
+                brave_bin.display()
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            sub_apps.join("brave-pwa.desktop"),
+            format!(
+                "[Desktop Entry]\nType=Application\nName=My PWA\nExec={} --profile-directory=\"Profile 1\" --app-id=xyz123\n",
+                brave_bin.display()
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            sys_apps.join("hidden-app.desktop"),
+            format!(
+                "[Desktop Entry]\nType=Application\nName=HiddenSys\nExec={}\n",
+                brave_bin.display()
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            user_apps.join("hidden-app.desktop"),
+            "[Desktop Entry]\nType=Application\nHidden=true\n",
+        )
+        .unwrap();
+
+        let apps = installed_apps_impl(
+            &[
+                tmp.join("user").to_string_lossy().into_owned(),
+                tmp.join("sys").to_string_lossy().into_owned(),
+            ],
+            &[bin_dir.to_string_lossy().into_owned()],
+        );
+        assert!(apps.contains_key("brave-browser"));
+        assert!(apps.contains_key("web-brave-pwa"));
+        assert!(!apps.contains_key("hidden-app"));
+
+        let pwa_proc = DummyProc {
+            pid: NonZeroU32::new(101).unwrap(),
+            name: "brave".to_string(),
+            exe: Some(brave_bin.canonicalize().unwrap()),
+            cmdline: vec![
+                brave_bin.to_string_lossy().into_owned(),
+                "--profile-directory=Profile 1".to_string(),
+                "--app-id=xyz123".to_string(),
+            ],
+        };
+        let main_proc = DummyProc {
+            pid: NonZeroU32::new(102).unwrap(),
+            name: "brave".to_string(),
+            exe: Some(brave_bin.canonicalize().unwrap()),
+            cmdline: vec![brave_bin.to_string_lossy().into_owned()],
+        };
+
+        let procs = [pwa_proc, main_proc];
+        let matched = running_apps_by_process(&apps, &procs);
+        assert!(
+            matched
+                .get("web-brave-pwa")
+                .unwrap()
+                .1
+                .contains(&NonZeroU32::new(101).unwrap())
+        );
+        assert!(
+            matched
+                .get("brave-browser")
+                .unwrap()
+                .1
+                .contains(&NonZeroU32::new(102).unwrap())
+        );
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }
